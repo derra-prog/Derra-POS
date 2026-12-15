@@ -1,0 +1,19 @@
+{
+  "name": "Derra POS — Point of Sale",
+  "short_name": "Derra POS",
+  "description": "Fast Checkout, Inventory & Customer Loyalty POS",
+  "start_url": "/Derra-POS/",
+  "scope": "/Derra-POS/",
+  "display": "standalone",
+  "background_color": "#022c22",
+  "theme_color": "#064e3b",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
