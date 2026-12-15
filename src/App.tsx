@@ -1,14 +1,37 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutGrid, BarChart3, Users, Database, CloudOff, LogOut, ShieldCheck } from 'lucide-react';
+import {
+  LayoutGrid,
+  BarChart3,
+  Users,
+  Database,
+  CloudOff,
+  LogOut,
+  ShieldCheck,
+  Menu,
+  X,
+  Settings,
+  UserCog,
+  Download,
+  Smartphone,
+  ShoppingBag,
+} from 'lucide-react';
 import { Session } from '@supabase/supabase-js';
 import { DerraFullLogo } from './components/BrandLogo';
 import { CheckoutScreen } from './components/CheckoutScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LoyaltyScreen } from './components/LoyaltyScreen';
 import { AuthScreen } from './components/AuthScreen';
+import { ManagementPanel } from './components/ManagementPanel';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { INITIAL_CUSTOMERS, INITIAL_ORDERS, INITIAL_PRODUCTS } from './lib/seedData';
-import { CartItem, Customer, OrderRecord, PaymentMethod, Product, ScreenTab } from './types/pos';
+import { CartItem, Customer, OrderRecord, PaymentMethod, Product } from './types/pos';
+import {
+  StoreSettings,
+  formatGHS,
+  loadStoreSettings,
+} from './config/storeConfig';
+
+type ExtendedTab = 'register' | 'dashboard' | 'loyalty' | 'staff' | 'settings';
 
 interface StaffProfile {
   id: string;
@@ -22,7 +45,11 @@ export function App() {
   const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ScreenTab>('register');
+  const [activeTab, setActiveTab] = useState<ExtendedTab>('register');
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(loadStoreSettings);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
   const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
@@ -30,7 +57,24 @@ export function App() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
 
-  // 1. Track Supabase Auth Session
+  // Capture PWA install prompt on Android / Chrome / Edge
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  // Track Supabase Auth Session
   useEffect(() => {
     if (!supabase) {
       setAuthLoading(false);
@@ -55,7 +99,7 @@ export function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // 2. Load Staff Profile & POS Data when signed in
+  // Load Staff Profile & POS Data
   useEffect(() => {
     if (!supabase || !session?.user) return;
 
@@ -69,7 +113,7 @@ export function App() {
             .from('orders')
             .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
             .order('created_at', { ascending: false })
-            .limit(30),
+            .limit(50),
         ]);
 
       if (profileData) {
@@ -109,9 +153,7 @@ export function App() {
   }, [session]);
 
   const handleSignOut = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
+    if (supabase) await supabase.auth.signOut();
   };
 
   const handleAddToCart = (product: Product) => {
@@ -142,7 +184,8 @@ export function App() {
   const handleCompleteSale = async (method: PaymentMethod) => {
     const subtotal = cart.reduce((s, i) => s + i.product.price * i.quantity, 0);
     const effectiveDiscount = Math.min(discount, subtotal);
-    const tax = Number(((subtotal - effectiveDiscount) * 0.08).toFixed(2));
+    const taxRate = (storeSettings.taxRatePercent || 0) / 100;
+    const tax = Number(((subtotal - effectiveDiscount) * taxRate).toFixed(2));
     const total = Number(Math.max(0, subtotal - effectiveDiscount + tax).toFixed(2));
     const pointsEarned = Math.round(total * 10);
     const receiptNumber = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -250,6 +293,28 @@ export function App() {
     setCustomers((prev) => [{ ...payload, id: crypto.randomUUID() }, ...prev]);
   };
 
+  const handleExportSalesCSV = () => {
+    const headers = ['Receipt', 'Date', 'Customer', 'Subtotal (GHS)', 'Discount (GHS)', 'Tax (GHS)', 'Total (GHS)', 'Method'];
+    const rows = orders.map((o) => [
+      o.receipt_number,
+      new Date(o.created_at).toLocaleString(),
+      `"${o.customer_name}"`,
+      o.subtotal.toFixed(2),
+      o.discount.toFixed(2),
+      o.tax.toFixed(2),
+      o.total.toFixed(2),
+      o.payment_method,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `derra-pos-sales-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center text-sm">
@@ -269,126 +334,257 @@ export function App() {
   }
 
   const isManager = !isSupabaseConfigured || staffProfile?.role === 'manager';
+  const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
+  const cartTotal = cart.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+
+  const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
+    { id: 'register', label: 'Checkout Register', icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: 'dashboard', label: 'Sales & Inventory', icon: <BarChart3 className="w-4 h-4" />, managerOnly: true },
+    { id: 'loyalty', label: 'Loyalty & Receipts', icon: <Users className="w-4 h-4" /> },
+    { id: 'staff', label: 'Staff & Roles', icon: <UserCog className="w-4 h-4" />, managerOnly: true },
+    { id: 'settings', label: 'Store & Receipt Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
+  ];
+
+  const selectTab = (tab: ExtendedTab) => {
+    setActiveTab(tab);
+    setSidebarOpen(false);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Bar */}
-      <header className="bg-white border-b border-slate-200/80 px-5 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
-        <DerraFullLogo />
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+      {/* Mobile Backdrop */}
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 bg-slate-950/50 z-40 lg:hidden"
+        />
+      )}
 
-        {/* Navigation Switcher */}
-        <nav className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
-          <button
-            onClick={() => setActiveTab('register')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              activeTab === 'register'
-                ? 'bg-emerald-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" /> Fast Checkout Register
-          </button>
-
-          {isManager && (
+      {/* Comprehensive Left Sidebar */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-emerald-950 text-white flex flex-col justify-between transition-transform duration-200 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="p-4 space-y-5 overflow-y-auto">
+          <div className="flex items-center justify-between">
+            <div className="bg-white rounded-xl px-2.5 py-1.5">
+              <DerraFullLogo />
+            </div>
             <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-                activeTab === 'dashboard'
-                  ? 'bg-emerald-900 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => setSidebarOpen(false)}
+              className="lg:hidden p-1.5 rounded-lg text-emerald-200 hover:bg-emerald-900"
             >
-              <BarChart3 className="w-3.5 h-3.5" /> Sales & Inventory
+              <X className="w-5 h-5" />
             </button>
-          )}
+          </div>
 
-          <button
-            onClick={() => setActiveTab('loyalty')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              activeTab === 'loyalty'
-                ? 'bg-emerald-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" /> Loyalty & Receipts
-          </button>
-        </nav>
+          {/* Store Identity Summary */}
+          <div className="bg-emerald-900/60 border border-emerald-800/80 rounded-xl p-3 text-xs">
+            <p className="font-bold text-white truncate">{storeSettings.businessName}</p>
+            <p className="text-emerald-200/80 text-[11px] truncate">{storeSettings.location}</p>
+            <p className="text-emerald-300 text-[11px] mt-0.5">Currency: GHS (₵)</p>
+          </div>
 
-        {/* Staff Info, Connection Badge & Sign Out */}
-        <div className="flex items-center gap-2.5">
+          {/* Primary Navigation */}
+          <nav className="space-y-1">
+            {navItems
+              .filter((item) => !item.managerOnly || isManager)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => selectTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
+                    activeTab === item.id
+                      ? 'bg-emerald-500 text-emerald-950 shadow-sm'
+                      : 'text-emerald-100 hover:bg-emerald-900/70'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+          </nav>
+
+          {/* Quick Actions in Sidebar */}
+          <div className="pt-3 border-t border-emerald-900 space-y-1.5">
+            <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              Quick Tools
+            </p>
+            {isManager && (
+              <button
+                onClick={handleExportSalesCSV}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
+              >
+                <Download className="w-4 h-4 text-emerald-300" />
+                <span>Download Sales CSV</span>
+              </button>
+            )}
+            {installPrompt && (
+              <button
+                onClick={handleInstallApp}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-800 hover:bg-emerald-700 text-white transition"
+              >
+                <Smartphone className="w-4 h-4 text-emerald-300" />
+                <span>Install Phone App</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Profile & Status */}
+        <div className="p-4 border-t border-emerald-900 space-y-2.5">
           {staffProfile && (
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-              <span>{staffProfile.full_name}</span>
-              <span className="uppercase px-1.5 py-0.5 rounded bg-emerald-900 text-white text-[9px]">
-                {staffProfile.role}
-              </span>
+            <div className="flex items-center justify-between bg-emerald-900/60 px-3 py-2 rounded-xl">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">{staffProfile.full_name}</p>
+                <p className="text-[10px] uppercase tracking-wider text-emerald-300 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3" /> {staffProfile.role}
+                </p>
+              </div>
+              {isSupabaseConfigured && session && (
+                <button
+                  onClick={handleSignOut}
+                  title="Sign Out"
+                  className="p-2 rounded-lg text-emerald-200 hover:bg-red-500/20 hover:text-red-200 transition"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
 
-          <div
-            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 ${
-              isSupabaseConfigured
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-amber-50 text-amber-800 border border-amber-200'
+          <div className="flex items-center justify-between text-[11px] px-1 text-emerald-200">
+            <span className="flex items-center gap-1.5">
+              {isSupabaseConfigured ? (
+                <>
+                  <Database className="w-3.5 h-3.5 text-emerald-400" /> Supabase Live
+                </>
+              ) : (
+                <>
+                  <CloudOff className="w-3.5 h-3.5 text-amber-400" /> Demo Mode
+                </>
+              )}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 pb-16 lg:pb-0">
+        {/* Mobile Top Header */}
+        <header className="lg:hidden bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between sticky top-0 z-30">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="font-bold text-sm text-emerald-950">{storeSettings.businessName}</span>
+          {activeTab === 'register' && cartCount > 0 ? (
+            <a
+              href="#mobile-cart-section"
+              className="px-2.5 py-1 rounded-full bg-emerald-900 text-white text-xs font-bold flex items-center gap-1"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" /> {cartCount} · {formatGHS(cartTotal)}
+            </a>
+          ) : (
+            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+              {staffProfile?.role || 'POS'}
+            </span>
+          )}
+        </header>
+
+        <main className="flex-1 max-w-[1400px] w-full mx-auto p-3 sm:p-6">
+          {activeTab === 'register' && (
+            <CheckoutScreen
+              products={products}
+              customers={customers}
+              cart={cart}
+              selectedCustomerId={selectedCustomerId}
+              discount={discount}
+              onSelectCustomer={setSelectedCustomerId}
+              onSetDiscount={setDiscount}
+              onAddToCart={handleAddToCart}
+              onUpdateQty={handleUpdateQty}
+              onClearCart={() => setCart([])}
+              onCompleteSale={handleCompleteSale}
+            />
+          )}
+          {activeTab === 'dashboard' && isManager && (
+            <DashboardScreen
+              products={products}
+              orders={orders}
+              onRestockProduct={handleRestockProduct}
+              onAddProduct={handleAddProduct}
+            />
+          )}
+          {activeTab === 'loyalty' && (
+            <LoyaltyScreen
+              customers={customers}
+              orders={orders}
+              onAddCustomer={handleAddCustomer}
+            />
+          )}
+          {activeTab === 'staff' && isManager && (
+            <ManagementPanel
+              mode="staff"
+              currentUserId={session?.user?.id}
+              storeSettings={storeSettings}
+              onUpdateSettings={setStoreSettings}
+              canInstallApp={!!installPrompt}
+              onTriggerInstall={handleInstallApp}
+            />
+          )}
+          {activeTab === 'settings' && isManager && (
+            <ManagementPanel
+              mode="settings"
+              currentUserId={session?.user?.id}
+              storeSettings={storeSettings}
+              onUpdateSettings={setStoreSettings}
+              canInstallApp={!!installPrompt}
+              onTriggerInstall={handleInstallApp}
+            />
+          )}
+        </main>
+
+        {/* Mobile Bottom Navigation Bar */}
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex items-center justify-around py-1.5 z-30">
+          <button
+            onClick={() => selectTab('register')}
+            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
+              activeTab === 'register' ? 'text-emerald-900' : 'text-slate-500'
             }`}
           >
-            {isSupabaseConfigured ? (
-              <>
-                <Database className="w-3.5 h-3.5" /> Supabase Live
-              </>
-            ) : (
-              <>
-                <CloudOff className="w-3.5 h-3.5" /> Demo Mode
-              </>
-            )}
-          </div>
-
-          {isSupabaseConfigured && session && (
+            <LayoutGrid className="w-4 h-4" /> Register
+          </button>
+          {isManager && (
             <button
-              onClick={handleSignOut}
-              title="Sign Out"
-              className="px-3 py-1.5 rounded-full text-[11px] font-semibold bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 flex items-center gap-1 transition"
+              onClick={() => selectTab('dashboard')}
+              className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
+                activeTab === 'dashboard' ? 'text-emerald-900' : 'text-slate-500'
+              }`}
             >
-              <LogOut className="w-3.5 h-3.5" /> Sign Out
+              <BarChart3 className="w-4 h-4" /> Inventory
             </button>
           )}
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-[1400px] w-full mx-auto p-4 sm:p-6">
-        {activeTab === 'register' && (
-          <CheckoutScreen
-            products={products}
-            customers={customers}
-            cart={cart}
-            selectedCustomerId={selectedCustomerId}
-            discount={discount}
-            onSelectCustomer={setSelectedCustomerId}
-            onSetDiscount={setDiscount}
-            onAddToCart={handleAddToCart}
-            onUpdateQty={handleUpdateQty}
-            onClearCart={() => setCart([])}
-            onCompleteSale={handleCompleteSale}
-          />
-        )}
-        {activeTab === 'dashboard' && isManager && (
-          <DashboardScreen
-            products={products}
-            orders={orders}
-            onRestockProduct={handleRestockProduct}
-            onAddProduct={handleAddProduct}
-          />
-        )}
-        {activeTab === 'loyalty' && (
-          <LoyaltyScreen
-            customers={customers}
-            orders={orders}
-            onAddCustomer={handleAddCustomer}
-          />
-        )}
-      </main>
+          <button
+            onClick={() => selectTab('loyalty')}
+            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
+              activeTab === 'loyalty' ? 'text-emerald-900' : 'text-slate-500'
+            }`}
+          >
+            <Users className="w-4 h-4" /> Receipts
+          </button>
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 text-slate-500"
+          >
+            <Menu className="w-4 h-4" /> More
+          </button>
+        </nav>
+      </div>
     </div>
   );
 }
