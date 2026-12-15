@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { TrendingUp, ShoppingBag, Receipt, AlertTriangle, PlusCircle } from 'lucide-react';
 import { OrderRecord, Product } from '../types/pos';
+import { formatGHS } from '../config/storeConfig';
 
 interface Props {
   products: Product[];
@@ -13,13 +14,13 @@ export const DashboardScreen: React.FC<Props> = ({
   products,
   orders,
   onRestockProduct,
-  onAddProduct
+  onAddProduct,
 }) => {
   const [showNewModal, setShowNewModal] = useState(false);
   const [newName, setNewName] = useState('');
   const [newSku, setNewSku] = useState('');
   const [newCat, setNewCat] = useState<Product['category']>('Coffee');
-  const [newPrice, setNewPrice] = useState('4.50');
+  const [newPrice, setNewPrice] = useState('15.00');
   const [newStock, setNewStock] = useState('30');
 
   const stats = useMemo(() => {
@@ -37,7 +38,7 @@ export const DashboardScreen: React.FC<Props> = ({
     { day: 'Thu', val: 76 },
     { day: 'Fri', val: 92 },
     { day: 'Sat', val: 84 },
-    { day: 'Sun', val: 68 }
+    { day: 'Sun', val: 68 },
   ];
 
   const handleCreateProduct = async (e: React.FormEvent) => {
@@ -50,7 +51,14 @@ export const DashboardScreen: React.FC<Props> = ({
       price: Number(newPrice) || 0,
       stock: Number(newStock) || 0,
       low_stock_threshold: 15,
-      icon: newCat === 'Coffee' ? '☕' : newCat === 'Pastry' ? '🥐' : newCat === 'Cold Drinks' ? '🧊' : '🛍️'
+      icon:
+        newCat === 'Coffee'
+          ? '☕'
+          : newCat === 'Pastry'
+          ? '🥐'
+          : newCat === 'Cold Drinks'
+          ? '🧊'
+          : '🛍️',
     });
     setNewName('');
     setNewSku('');
@@ -60,7 +68,7 @@ export const DashboardScreen: React.FC<Props> = ({
   return (
     <div className="space-y-5">
       {/* Top Header & KPI Cards */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <h2 className="text-base font-bold text-slate-800">
@@ -83,7 +91,7 @@ export const DashboardScreen: React.FC<Props> = ({
               <TrendingUp className="w-4 h-4 text-emerald-700" />
             </div>
             <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
-              ${stats.revenue.toFixed(2)}
+              {formatGHS(stats.revenue)}
             </p>
             <p className="text-[11px] font-semibold text-emerald-700 mt-1">+14.2% vs last week</p>
           </div>
@@ -103,7 +111,7 @@ export const DashboardScreen: React.FC<Props> = ({
               <Receipt className="w-4 h-4 text-emerald-700" />
             </div>
             <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
-              ${stats.avgTicket.toFixed(2)}
+              {formatGHS(stats.avgTicket)}
             </p>
             <p className="text-[11px] font-semibold text-slate-500 mt-1">Per customer order</p>
           </div>
@@ -141,7 +149,7 @@ export const DashboardScreen: React.FC<Props> = ({
       </div>
 
       {/* Inventory Stock Levels Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
         <h3 className="text-sm font-bold text-slate-800 mb-3">Inventory Stock Levels</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -149,6 +157,7 @@ export const DashboardScreen: React.FC<Props> = ({
               <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-400">
                 <th className="py-2.5 px-3">Item Name</th>
                 <th className="py-2.5 px-3">SKU</th>
+                <th className="py-2.5 px-3">Unit Price</th>
                 <th className="py-2.5 px-3">Status</th>
                 <th className="py-2.5 px-3">Stock Level</th>
                 <th className="py-2.5 px-3 text-right">Action</th>
@@ -165,6 +174,9 @@ export const DashboardScreen: React.FC<Props> = ({
                       <span>{item.icon}</span> {item.name}
                     </td>
                     <td className="py-3 px-3 text-slate-500 font-mono">{item.sku}</td>
+                    <td className="py-3 px-3 font-bold text-emerald-900">
+                      {formatGHS(item.price)}
+                    </td>
                     <td className="py-3 px-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
@@ -194,7 +206,7 @@ export const DashboardScreen: React.FC<Props> = ({
                     <td className="py-3 px-3 text-right">
                       <button
                         onClick={() => onRestockProduct(item.id, 25)}
-                        className="px-2.5 py-1 rounded-lg border border-emerald-800/20 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px]"
+                        className="px-2.5 py-1 rounded-lg border border-emerald-800/20 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px] whitespace-nowrap"
                       >
                         +25 Restock
                       </button>
@@ -252,7 +264,7 @@ export const DashboardScreen: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-slate-600">Price ($)</label>
+                <label className="text-xs font-semibold text-slate-600">Price (₵)</label>
                 <input
                   type="number"
                   step="0.01"
