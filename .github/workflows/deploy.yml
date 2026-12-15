@@ -14,10 +14,6 @@ concurrency:
   group: 'pages'
   cancel-in-progress: false
 
-defaults:
-  run:
-    working-directory: Derra-POS
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -42,7 +38,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: Derra-POS/dist
+          path: ./dist
 
   deploy:
     environment:
