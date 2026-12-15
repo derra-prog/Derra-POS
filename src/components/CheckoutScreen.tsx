@@ -9,9 +9,10 @@ import {
   Trash2,
   UserCheck,
   Tag,
-  CheckCircle2
+  CheckCircle2,
 } from 'lucide-react';
 import { CartItem, Category, Customer, PaymentMethod, Product } from '../types/pos';
+import { DEFAULT_STORE_SETTINGS, StoreSettings, formatGHS } from '../config/storeConfig';
 
 interface Props {
   products: Product[];
@@ -19,6 +20,7 @@ interface Props {
   cart: CartItem[];
   selectedCustomerId: string;
   discount: number;
+  storeSettings?: StoreSettings;
   onSelectCustomer: (id: string) => void;
   onSetDiscount: (val: number) => void;
   onAddToCart: (product: Product) => void;
@@ -35,12 +37,13 @@ export const CheckoutScreen: React.FC<Props> = ({
   cart,
   selectedCustomerId,
   discount,
+  storeSettings = DEFAULT_STORE_SETTINGS,
   onSelectCustomer,
   onSetDiscount,
   onAddToCart,
   onUpdateQty,
   onClearCart,
-  onCompleteSale
+  onCompleteSale,
 }) => {
   const [activeCategory, setActiveCategory] = useState<Category>('All');
   const [search, setSearch] = useState('');
@@ -58,12 +61,14 @@ export const CheckoutScreen: React.FC<Props> = ({
     });
   }, [products, activeCategory, search]);
 
+  const taxRateDecimal = (storeSettings.taxRatePercent ?? 8) / 100;
+
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
     [cart]
   );
   const effectiveDiscount = Math.min(discount, subtotal);
-  const tax = (subtotal - effectiveDiscount) * 0.08;
+  const tax = (subtotal - effectiveDiscount) * taxRateDecimal;
   const total = Math.max(0, subtotal - effectiveDiscount + tax);
 
   const handleCheckout = async () => {
@@ -71,7 +76,7 @@ export const CheckoutScreen: React.FC<Props> = ({
     setProcessing(true);
     try {
       await onCompleteSale(paymentMethod);
-      setToast(`Payment of $${total.toFixed(2)} via ${paymentMethod} recorded!`);
+      setToast(`Payment of ${formatGHS(total)} via ${paymentMethod} recorded!`);
       setTimeout(() => setToast(null), 3500);
     } finally {
       setProcessing(false);
@@ -79,9 +84,9 @@ export const CheckoutScreen: React.FC<Props> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-full">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 h-full">
       {/* Left: Product Catalog */}
-      <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex flex-col">
+      <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 flex flex-col">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -117,7 +122,7 @@ export const CheckoutScreen: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 overflow-y-auto pr-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-3.5 overflow-y-auto pr-1">
           {filteredProducts.map((product) => {
             const outOfStock = product.stock <= 0;
             const lowStock = product.stock > 0 && product.stock <= product.low_stock_threshold;
@@ -126,25 +131,25 @@ export const CheckoutScreen: React.FC<Props> = ({
                 key={product.id}
                 disabled={outOfStock}
                 onClick={() => onAddToCart(product)}
-                className={`group text-left p-3.5 rounded-xl border transition flex flex-col justify-between ${
+                className={`group text-left p-3 sm:p-3.5 rounded-xl border transition flex flex-col justify-between ${
                   outOfStock
                     ? 'bg-slate-50 border-slate-200 opacity-55 cursor-not-allowed'
                     : 'bg-white border-slate-200/90 hover:border-emerald-700 hover:shadow-md active:scale-[0.99]'
                 }`}
               >
                 <div>
-                  <div className="w-full h-20 rounded-lg bg-[#f6f8f7] flex items-center justify-center text-3xl mb-2.5 group-hover:scale-105 transition-transform">
+                  <div className="w-full h-16 sm:h-20 rounded-lg bg-[#f6f8f7] flex items-center justify-center text-2xl sm:text-3xl mb-2.5 group-hover:scale-105 transition-transform">
                     {product.icon}
                   </div>
                   <p className="text-xs font-bold text-slate-800 line-clamp-1">{product.name}</p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{product.sku}</p>
                 </div>
-                <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100">
-                  <span className="text-sm font-extrabold text-emerald-900">
-                    ${product.price.toFixed(2)}
+                <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100 gap-1">
+                  <span className="text-xs sm:text-sm font-extrabold text-emerald-900">
+                    {formatGHS(product.price)}
                   </span>
                   <span
-                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                       outOfStock
                         ? 'bg-rose-100 text-rose-700'
                         : lowStock
@@ -162,7 +167,10 @@ export const CheckoutScreen: React.FC<Props> = ({
       </div>
 
       {/* Right: Current Order & Payment */}
-      <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex flex-col justify-between">
+      <div
+        id="mobile-cart-section"
+        className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 flex flex-col justify-between scroll-mt-16"
+      >
         <div>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <h2 className="text-base font-bold text-slate-800">Current Order</h2>
@@ -212,14 +220,14 @@ export const CheckoutScreen: React.FC<Props> = ({
                     <div className="truncate">
                       <p className="text-xs font-bold text-slate-800 truncate">{product.name}</p>
                       <p className="text-[11px] text-slate-500">
-                        ${(product.price * quantity).toFixed(2)}
+                        {formatGHS(product.price * quantity)}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => onUpdateQty(product.id, -1)}
-                      className="w-6 h-6 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100"
+                      className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100"
                     >
                       <Minus className="w-3 h-3" />
                     </button>
@@ -227,7 +235,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                     <button
                       onClick={() => onUpdateQty(product.id, 1)}
                       disabled={quantity >= product.stock}
-                      className="w-6 h-6 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
+                      className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
                     >
                       <Plus className="w-3 h-3" />
                     </button>
@@ -242,11 +250,11 @@ export const CheckoutScreen: React.FC<Props> = ({
         <div className="pt-4 border-t border-slate-100 mt-4 space-y-3">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Subtotal</span>
-            <span className="font-semibold text-slate-800">${subtotal.toFixed(2)}</span>
+            <span className="font-semibold text-slate-800">{formatGHS(subtotal)}</span>
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="flex items-center gap-1">
-              <Tag className="w-3.5 h-3.5 text-emerald-700" /> Discount ($)
+              <Tag className="w-3.5 h-3.5 text-emerald-700" /> Discount (₵)
             </span>
             <input
               type="number"
@@ -254,12 +262,12 @@ export const CheckoutScreen: React.FC<Props> = ({
               step={0.5}
               value={discount}
               onChange={(e) => onSetDiscount(Math.max(0, Number(e.target.value)))}
-              className="w-20 text-right px-2 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-rose-600"
+              className="w-24 text-right px-2 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-rose-600"
             />
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Tax (8%)</span>
-            <span className="font-semibold text-slate-800">${tax.toFixed(2)}</span>
+            <span>Tax ({storeSettings.taxRatePercent ?? 8}%)</span>
+            <span className="font-semibold text-slate-800">{formatGHS(tax)}</span>
           </div>
 
           <button
@@ -268,7 +276,7 @@ export const CheckoutScreen: React.FC<Props> = ({
             className="w-full py-3.5 px-4 rounded-xl bg-emerald-900 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold text-sm flex items-center justify-between shadow-sm transition cursor-pointer"
           >
             <span>{processing ? 'Processing...' : 'Charge Total'}</span>
-            <span className="text-base font-extrabold">${total.toFixed(2)}</span>
+            <span className="text-base font-extrabold">{formatGHS(total)}</span>
           </button>
 
           <div>
@@ -280,7 +288,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                 [
                   { id: 'Card', icon: CreditCard },
                   { id: 'Cash', icon: Banknote },
-                  { id: 'QR', icon: QrCode }
+                  { id: 'QR', icon: QrCode },
                 ] as const
               ).map(({ id, icon: Icon }) => (
                 <button
