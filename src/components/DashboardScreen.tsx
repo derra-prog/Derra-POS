@@ -1,0 +1,296 @@
+import React, { useMemo, useState } from 'react';
+import { TrendingUp, ShoppingBag, Receipt, AlertTriangle, PlusCircle } from 'lucide-react';
+import { OrderRecord, Product } from '../types/pos';
+
+interface Props {
+  products: Product[];
+  orders: OrderRecord[];
+  onRestockProduct: (productId: string, addQty: number) => Promise<void>;
+  onAddProduct: (product: Omit<Product, 'id'>) => Promise<void>;
+}
+
+export const DashboardScreen: React.FC<Props> = ({
+  products,
+  orders,
+  onRestockProduct,
+  onAddProduct
+}) => {
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newSku, setNewSku] = useState('');
+  const [newCat, setNewCat] = useState<Product['category']>('Coffee');
+  const [newPrice, setNewPrice] = useState('4.50');
+  const [newStock, setNewStock] = useState('30');
+
+  const stats = useMemo(() => {
+    const revenue = orders.reduce((sum, o) => sum + Number(o.total), 0);
+    const count = orders.length;
+    const avgTicket = count > 0 ? revenue / count : 0;
+    const lowCount = products.filter((p) => p.stock <= p.low_stock_threshold).length;
+    return { revenue, count, avgTicket, lowCount };
+  }, [orders, products]);
+
+  const weeklyBars = [
+    { day: 'Mon', val: 42 },
+    { day: 'Tue', val: 58 },
+    { day: 'Wed', val: 51 },
+    { day: 'Thu', val: 76 },
+    { day: 'Fri', val: 92 },
+    { day: 'Sat', val: 84 },
+    { day: 'Sun', val: 68 }
+  ];
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !newSku.trim()) return;
+    await onAddProduct({
+      sku: newSku.trim().toUpperCase(),
+      name: newName.trim(),
+      category: newCat,
+      price: Number(newPrice) || 0,
+      stock: Number(newStock) || 0,
+      low_stock_threshold: 15,
+      icon: newCat === 'Coffee' ? '☕' : newCat === 'Pastry' ? '🥐' : newCat === 'Cold Drinks' ? '🧊' : '🛍️'
+    });
+    setNewName('');
+    setNewSku('');
+    setShowNewModal(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Header & KPI Cards */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-800">
+              Real-time Sales Analytics & Inventory Stock Levels
+            </h2>
+            <p className="text-xs text-slate-500">Live store metrics synced with Supabase</p>
+          </div>
+          <button
+            onClick={() => setShowNewModal(true)}
+            className="px-3.5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <PlusCircle className="w-4 h-4" /> Add Product SKU
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-4 rounded-xl bg-[#f7faf8] border border-emerald-900/10">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Total Revenue</span>
+              <TrendingUp className="w-4 h-4 text-emerald-700" />
+            </div>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
+              ${stats.revenue.toFixed(2)}
+            </p>
+            <p className="text-[11px] font-semibold text-emerald-700 mt-1">+14.2% vs last week</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-[#f7faf8] border border-emerald-900/10">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Orders Count</span>
+              <ShoppingBag className="w-4 h-4 text-emerald-700" />
+            </div>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1.5">{stats.count}</p>
+            <p className="text-[11px] font-semibold text-emerald-700 mt-1">Completed checkouts</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-[#f7faf8] border border-emerald-900/10">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Average Ticket</span>
+              <Receipt className="w-4 h-4 text-emerald-700" />
+            </div>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
+              ${stats.avgTicket.toFixed(2)}
+            </p>
+            <p className="text-[11px] font-semibold text-slate-500 mt-1">Per customer order</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-200/70">
+            <div className="flex items-center justify-between text-xs font-semibold text-amber-900">
+              <span>Stock Alerts</span>
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+            </div>
+            <p className="text-2xl font-extrabold text-amber-950 mt-1.5">{stats.lowCount}</p>
+            <p className="text-[11px] font-semibold text-amber-700 mt-1">Items needing restock</p>
+          </div>
+        </div>
+
+        {/* Daily Sales Velocity Chart */}
+        <div className="mt-6 pt-5 border-t border-slate-100">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Daily Sales Velocity
+            </h3>
+            <span className="text-xs font-medium text-slate-400">Last 7 Days</span>
+          </div>
+          <div className="grid grid-cols-7 gap-3 items-end h-32 pt-4 px-2 bg-slate-50/70 rounded-xl border border-slate-100">
+            {weeklyBars.map((bar) => (
+              <div key={bar.day} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                <div
+                  style={{ height: `${bar.val}%` }}
+                  className="w-full max-w-[36px] rounded-t-lg bg-gradient-to-t from-emerald-900 to-emerald-600 transition-all"
+                />
+                <span className="text-[11px] font-semibold text-slate-500">{bar.day}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Inventory Stock Levels Table */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+        <h3 className="text-sm font-bold text-slate-800 mb-3">Inventory Stock Levels</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-400">
+                <th className="py-2.5 px-3">Item Name</th>
+                <th className="py-2.5 px-3">SKU</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 px-3">Stock Level</th>
+                <th className="py-2.5 px-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {products.map((item) => {
+                const isOut = item.stock === 0;
+                const isLow = item.stock > 0 && item.stock <= item.low_stock_threshold;
+                const pct = Math.min(100, Math.round((item.stock / 100) * 100));
+                return (
+                  <tr key={item.id} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-3 font-semibold text-slate-800 flex items-center gap-2">
+                      <span>{item.icon}</span> {item.name}
+                    </td>
+                    <td className="py-3 px-3 text-slate-500 font-mono">{item.sku}</td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          isOut
+                            ? 'bg-rose-100 text-rose-700'
+                            : isLow
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'In Stock'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-bold text-slate-700 w-8">{item.stock}</span>
+                        <div className="w-24 h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${pct}%` }}
+                            className={`h-full rounded-full ${
+                              isOut ? 'bg-rose-500' : isLow ? 'bg-amber-500' : 'bg-emerald-700'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        onClick={() => onRestockProduct(item.id, 25)}
+                        className="px-2.5 py-1 rounded-lg border border-emerald-800/20 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px]"
+                      >
+                        +25 Restock
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add SKU Modal */}
+      {showNewModal && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleCreateProduct}
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4"
+          >
+            <h3 className="text-base font-bold text-slate-800">Add New Inventory Product</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">SKU Code</label>
+                <input
+                  required
+                  placeholder="SKU0013"
+                  value={newSku}
+                  onChange={(e) => setNewSku(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Category</label>
+                <select
+                  value={newCat}
+                  onChange={(e) => setNewCat(e.target.value as Product['category'])}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                >
+                  <option value="Coffee">Coffee</option>
+                  <option value="Pastry">Pastry</option>
+                  <option value="Cold Drinks">Cold Drinks</option>
+                  <option value="Merch">Merch</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Product Name</label>
+              <input
+                required
+                placeholder="Hazelnut Cortado"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Price ($)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={newPrice}
+                  onChange={(e) => setNewPrice(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Initial Stock</label>
+                <input
+                  type="number"
+                  required
+                  value={newStock}
+                  onChange={(e) => setNewStock(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold bg-emerald-900 text-white rounded-xl hover:bg-emerald-800"
+              >
+                Save Product
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
