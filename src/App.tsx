@@ -1,14 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutGrid, BarChart3, Users, Database, CloudOff } from 'lucide-react';
+import { LayoutGrid, BarChart3, Users, Database, CloudOff, LogOut, ShieldCheck } from 'lucide-react';
+import { Session } from '@supabase/supabase-js';
 import { DerraFullLogo } from './components/BrandLogo';
 import { CheckoutScreen } from './components/CheckoutScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LoyaltyScreen } from './components/LoyaltyScreen';
+import { AuthScreen } from './components/AuthScreen';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { INITIAL_CUSTOMERS, INITIAL_ORDERS, INITIAL_PRODUCTS } from './lib/seedData';
 import { CartItem, Customer, OrderRecord, PaymentMethod, Product, ScreenTab } from './types/pos';
 
+interface StaffProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  role: 'cashier' | 'manager';
+}
+
 export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
+  const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
+
   const [activeTab, setActiveTab] = useState<ScreenTab>('register');
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
@@ -17,19 +30,58 @@ export function App() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
 
-  // Sync live data from Supabase when configured
+  // 1. Track Supabase Auth Session
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (!nextSession) {
+        setStaffProfile(null);
+        setActiveTab('register');
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // 2. Load Staff Profile & POS Data when signed in
+  useEffect(() => {
+    if (!supabase || !session?.user) return;
+
     const loadAll = async () => {
-      const [{ data: prodData }, { data: custData }, { data: ordData }] = await Promise.all([
-        supabase.from('products').select('*').order('sku'),
-        supabase.from('customers').select('*').order('points', { ascending: false }),
-        supabase
-          .from('orders')
-          .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
-          .order('created_at', { ascending: false })
-          .limit(30)
-      ]);
+      const [{ data: profileData }, { data: prodData }, { data: custData }, { data: ordData }] =
+        await Promise.all([
+          supabase.from('staff_profiles').select('*').eq('id', session.user.id).single(),
+          supabase.from('products').select('*').order('sku'),
+          supabase.from('customers').select('*').order('points', { ascending: false }),
+          supabase
+            .from('orders')
+            .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
+            .order('created_at', { ascending: false })
+            .limit(30),
+        ]);
+
+      if (profileData) {
+        setStaffProfile(profileData as StaffProfile);
+      } else {
+        setStaffProfile({
+          id: session.user.id,
+          email: session.user.email || '',
+          full_name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'Staff',
+          role: 'cashier',
+        });
+      }
 
       if (prodData && prodData.length > 0) setProducts(prodData as Product[]);
       if (custData && custData.length > 0) setCustomers(custData as Customer[]);
@@ -47,13 +99,20 @@ export function App() {
           points_earned: o.points_earned,
           status: o.status,
           created_at: o.created_at,
-          items: o.order_items || []
+          items: o.order_items || [],
         }));
         setOrders(mapped);
       }
     };
+
     loadAll();
-  }, []);
+  }, [session]);
+
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+  };
 
   const handleAddToCart = (product: Product) => {
     setCart((prev) => {
@@ -94,7 +153,7 @@ export function App() {
       product_name: c.product.name,
       unit_price: c.product.price,
       quantity: c.quantity,
-      line_total: Number((c.product.price * c.quantity).toFixed(2))
+      line_total: Number((c.product.price * c.quantity).toFixed(2)),
     }));
 
     if (supabase) {
@@ -107,11 +166,10 @@ export function App() {
         p_total: total,
         p_payment_method: method,
         p_points_earned: pointsEarned,
-        p_items: lineItems
+        p_items: lineItems,
       });
     }
 
-    // Update local UI state immediately
     setProducts((prev) =>
       prev.map((p) => {
         const sold = cart.find((c) => c.product.id === p.id);
@@ -128,7 +186,7 @@ export function App() {
             ...c,
             points: nextPts,
             stamps: Math.min(10, c.stamps + 1),
-            tier: nextPts >= 5000 ? 'VIP Gold' : nextPts >= 1500 ? 'Silver' : 'Member'
+            tier: nextPts >= 5000 ? 'VIP Gold' : nextPts >= 1500 ? 'Silver' : 'Member',
           };
         })
       );
@@ -147,7 +205,7 @@ export function App() {
       points_earned: pointsEarned,
       status: 'Completed',
       created_at: new Date().toISOString(),
-      items: lineItems
+      items: lineItems,
     };
 
     setOrders((prev) => [newOrder, ...prev]);
@@ -192,13 +250,33 @@ export function App() {
     setCustomers((prev) => [{ ...payload, id: crypto.randomUUID() }, ...prev]);
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center text-sm">
+        Loading Derra POS...
+      </div>
+    );
+  }
+
+  if (isSupabaseConfigured && !session) {
+    return (
+      <AuthScreen
+        onAuthenticated={() => {
+          supabase?.auth.getSession().then(({ data: { session } }) => setSession(session));
+        }}
+      />
+    );
+  }
+
+  const isManager = !isSupabaseConfigured || staffProfile?.role === 'manager';
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Top Bar */}
       <header className="bg-white border-b border-slate-200/80 px-5 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
         <DerraFullLogo />
 
-        {/* Navigation Switcher matching the 3 screens */}
+        {/* Navigation Switcher */}
         <nav className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
           <button
             onClick={() => setActiveTab('register')}
@@ -210,16 +288,20 @@ export function App() {
           >
             <LayoutGrid className="w-3.5 h-3.5" /> Fast Checkout Register
           </button>
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              activeTab === 'dashboard'
-                ? 'bg-emerald-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" /> Sales & Inventory
-          </button>
+
+          {isManager && (
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                activeTab === 'dashboard'
+                  ? 'bg-emerald-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" /> Sales & Inventory
+            </button>
+          )}
+
           <button
             onClick={() => setActiveTab('loyalty')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
@@ -232,22 +314,44 @@ export function App() {
           </button>
         </nav>
 
-        {/* Connection Badge */}
-        <div
-          className={`px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 ${
-            isSupabaseConfigured
-              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-              : 'bg-amber-50 text-amber-800 border border-amber-200'
-          }`}
-        >
-          {isSupabaseConfigured ? (
-            <>
-              <Database className="w-3.5 h-3.5" /> Supabase Live
-            </>
-          ) : (
-            <>
-              <CloudOff className="w-3.5 h-3.5" /> Demo Mode (Add .env for Supabase)
-            </>
+        {/* Staff Info, Connection Badge & Sign Out */}
+        <div className="flex items-center gap-2.5">
+          {staffProfile && (
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+              <span>{staffProfile.full_name}</span>
+              <span className="uppercase px-1.5 py-0.5 rounded bg-emerald-900 text-white text-[9px]">
+                {staffProfile.role}
+              </span>
+            </div>
+          )}
+
+          <div
+            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 ${
+              isSupabaseConfigured
+                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border border-amber-200'
+            }`}
+          >
+            {isSupabaseConfigured ? (
+              <>
+                <Database className="w-3.5 h-3.5" /> Supabase Live
+              </>
+            ) : (
+              <>
+                <CloudOff className="w-3.5 h-3.5" /> Demo Mode
+              </>
+            )}
+          </div>
+
+          {isSupabaseConfigured && session && (
+            <button
+              onClick={handleSignOut}
+              title="Sign Out"
+              className="px-3 py-1.5 rounded-full text-[11px] font-semibold bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 flex items-center gap-1 transition"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
           )}
         </div>
       </header>
@@ -269,7 +373,7 @@ export function App() {
             onCompleteSale={handleCompleteSale}
           />
         )}
-        {activeTab === 'dashboard' && (
+        {activeTab === 'dashboard' && isManager && (
           <DashboardScreen
             products={products}
             orders={orders}
