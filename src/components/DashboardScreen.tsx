@@ -1,30 +1,69 @@
 import React, { useMemo, useState } from 'react';
-import { TrendingUp, ShoppingBag, Receipt, AlertTriangle, PlusCircle, Upload, X } from 'lucide-react';
+import {
+  TrendingUp,
+  ShoppingBag,
+  Receipt,
+  AlertTriangle,
+  PlusCircle,
+  Upload,
+  X,
+  SlidersHorizontal,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { OrderRecord, Product } from '../types/pos';
-import { formatGHS } from '../config/storeConfig';
+import {
+  DEFAULT_STORE_SETTINGS,
+  StoreSettings,
+  formatGHS,
+} from '../config/storeConfig';
 import { readImageFileAsDataUrl } from '../utils/itemImage';
 
 interface Props {
   products: Product[];
   orders: OrderRecord[];
+  storeSettings?: StoreSettings;
   onRestockProduct: (productId: string, addQty: number) => Promise<void>;
   onAddProduct: (product: Omit<Product, 'id'>) => Promise<void>;
+  onUpdateProduct?: (productId: string, updates: Partial<Product>) => Promise<void>;
+  onDeleteProduct?: (productId: string) => Promise<void>;
 }
 
 export const DashboardScreen: React.FC<Props> = ({
   products,
   orders,
+  storeSettings = DEFAULT_STORE_SETTINGS,
   onRestockProduct,
   onAddProduct,
+  onUpdateProduct,
+  onDeleteProduct,
 }) => {
+  const defaultThreshold = storeSettings.defaultLowStockThreshold ?? 15;
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
+
+  // Add New Product Modal state
   const [showNewModal, setShowNewModal] = useState(false);
   const [newName, setNewName] = useState('');
   const [newSku, setNewSku] = useState('');
   const [newCat, setNewCat] = useState<Product['category']>('Coffee');
   const [newPrice, setNewPrice] = useState('15.00');
   const [newStock, setNewStock] = useState('30');
+  const [newThreshold, setNewThreshold] = useState(String(defaultThreshold));
   const [newImageUrl, setNewImageUrl] = useState<string>('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  // Detailed Item Settings Modal state
+  const [editingItem, setEditingItem] = useState<Product | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSku, setEditSku] = useState('');
+  const [editCat, setEditCat] = useState<Product['category']>('Coffee');
+  const [editPrice, setEditPrice] = useState('0.00');
+  const [editStock, setEditStock] = useState('0');
+  const [editThreshold, setEditThreshold] = useState(String(defaultThreshold));
+  const [editImageUrl, setEditImageUrl] = useState<string>('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const stats = useMemo(() => {
     const revenue = orders.reduce((sum, o) => sum + Number(o.total), 0);
@@ -33,6 +72,21 @@ export const DashboardScreen: React.FC<Props> = ({
     const lowCount = products.filter((p) => p.stock <= p.low_stock_threshold).length;
     return { revenue, count, avgTicket, lowCount };
   }, [orders, products]);
+
+  const filteredProducts = useMemo(() => {
+    return products.filter((item) => {
+      const q = searchQuery.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.sku.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+      if (stockFilter === 'out') return item.stock === 0;
+      if (stockFilter === 'low') return item.stock > 0 && item.stock <= item.low_stock_threshold;
+      return true;
+    });
+  }, [products, searchQuery, stockFilter]);
 
   const weeklyBars = [
     { day: 'Mon', val: 42 },
@@ -44,13 +98,20 @@ export const DashboardScreen: React.FC<Props> = ({
     { day: 'Sun', val: 68 },
   ];
 
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    mode: 'new' | 'edit'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingPhoto(true);
     try {
       const compressed = await readImageFileAsDataUrl(file);
-      setNewImageUrl(compressed);
+      if (mode === 'new') {
+        setNewImageUrl(compressed);
+      } else {
+        setEditImageUrl(compressed);
+      }
     } finally {
       setUploadingPhoto(false);
     }
@@ -63,9 +124,9 @@ export const DashboardScreen: React.FC<Props> = ({
       sku: newSku.trim().toUpperCase(),
       name: newName.trim(),
       category: newCat,
-      price: Number(newPrice) || 0,
-      stock: Number(newStock) || 0,
-      low_stock_threshold: 15,
+      price: Math.max(0, Number(newPrice) || 0),
+      stock: Math.max(0, Math.floor(Number(newStock) || 0)),
+      low_stock_threshold: Math.max(0, Math.floor(Number(newThreshold) || defaultThreshold)),
       icon:
         newCat === 'Coffee'
           ? '☕'
@@ -79,7 +140,50 @@ export const DashboardScreen: React.FC<Props> = ({
     setNewName('');
     setNewSku('');
     setNewImageUrl('');
+    setNewThreshold(String(defaultThreshold));
     setShowNewModal(false);
+  };
+
+  const openDetailedSettings = (item: Product) => {
+    setEditingItem(item);
+    setEditName(item.name);
+    setEditSku(item.sku);
+    setEditCat(item.category);
+    setEditPrice(String(item.price));
+    setEditStock(String(item.stock));
+    setEditThreshold(String(item.low_stock_threshold));
+    setEditImageUrl(item.image_url || '');
+  };
+
+  const handleSaveDetailedSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !onUpdateProduct || savingEdit || uploadingPhoto) return;
+    setSavingEdit(true);
+    try {
+      await onUpdateProduct(editingItem.id, {
+        name: editName.trim() || editingItem.name,
+        sku: editSku.trim().toUpperCase() || editingItem.sku,
+        category: editCat,
+        price: Math.max(0, Number(editPrice) || 0),
+        stock: Math.max(0, Math.floor(Number(editStock) || 0)),
+        low_stock_threshold: Math.max(0, Math.floor(Number(editThreshold) || 0)),
+        image_url: editImageUrl.trim() ? editImageUrl.trim() : null,
+      });
+      setEditingItem(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteCurrentItem = async () => {
+    if (!editingItem || !onDeleteProduct || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      await onDeleteProduct(editingItem.id);
+      setEditingItem(null);
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   return (
@@ -91,10 +195,18 @@ export const DashboardScreen: React.FC<Props> = ({
             <h2 className="text-base font-bold text-slate-800">
               Real-time Sales Analytics & Inventory Stock Levels
             </h2>
-            <p className="text-xs text-slate-500">Live store metrics synced with Supabase</p>
+            <p className="text-xs text-slate-500">
+              Default low-stock alert: {defaultThreshold} units •{' '}
+              {storeSettings.blockOutOfStockSales
+                ? 'Out-of-stock checkout blocked'
+                : 'Backorders permitted'}
+            </p>
           </div>
           <button
-            onClick={() => setShowNewModal(true)}
+            onClick={() => {
+              setNewThreshold(String(defaultThreshold));
+              setShowNewModal(true);
+            }}
             className="px-3.5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <PlusCircle className="w-4 h-4" /> Add Product SKU
@@ -165,9 +277,51 @@ export const DashboardScreen: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Inventory Stock Levels Table */}
+      {/* Inventory Stock Levels & Detailed Settings Table */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
-        <h3 className="text-sm font-bold text-slate-800 mb-3">Inventory Stock Levels</h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">
+              Inventory Stock Levels & Detailed Settings
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Configure item pricing, stock counts, alert thresholds, and photos per SKU
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search item or SKU..."
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-700"
+              />
+            </div>
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'low', label: 'Low Stock' },
+                { id: 'out', label: 'Out' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setStockFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  stockFilter === tab.id
+                    ? 'bg-emerald-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -176,12 +330,12 @@ export const DashboardScreen: React.FC<Props> = ({
                 <th className="py-2.5 px-3">SKU</th>
                 <th className="py-2.5 px-3">Unit Price</th>
                 <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">Stock Level</th>
-                <th className="py-2.5 px-3 text-right">Action</th>
+                <th className="py-2.5 px-3">Stock / Alert</th>
+                <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
-              {products.map((item) => {
+              {filteredProducts.map((item) => {
                 const isOut = item.stock === 0;
                 const isLow = item.stock > 0 && item.stock <= item.low_stock_threshold;
                 const pct = Math.min(100, Math.round((item.stock / 100) * 100));
@@ -200,7 +354,10 @@ export const DashboardScreen: React.FC<Props> = ({
                             {item.icon}
                           </span>
                         )}
-                        <span>{item.name}</span>
+                        <div>
+                          <p>{item.name}</p>
+                          <p className="text-[10px] text-slate-400">{item.category}</p>
+                        </div>
                       </div>
                     </td>
                     <td className="py-3 px-3 text-slate-500 font-mono">{item.sku}</td>
@@ -222,8 +379,13 @@ export const DashboardScreen: React.FC<Props> = ({
                     </td>
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="font-bold text-slate-700 w-8">{item.stock}</span>
-                        <div className="w-24 h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <span className="font-bold text-slate-700 whitespace-nowrap">
+                          {item.stock}{' '}
+                          <span className="text-[10px] font-normal text-slate-400">
+                            / alert {item.low_stock_threshold}
+                          </span>
+                        </span>
+                        <div className="w-20 h-2 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
                           <div
                             style={{ width: `${pct}%` }}
                             className={`h-full rounded-full ${
@@ -234,12 +396,22 @@ export const DashboardScreen: React.FC<Props> = ({
                       </div>
                     </td>
                     <td className="py-3 px-3 text-right">
-                      <button
-                        onClick={() => onRestockProduct(item.id, 25)}
-                        className="px-2.5 py-1 rounded-lg border border-emerald-800/20 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px] whitespace-nowrap"
-                      >
-                        +25 Restock
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => onRestockProduct(item.id, 25)}
+                          className="px-2.5 py-1 rounded-lg border border-emerald-800/20 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px] whitespace-nowrap"
+                        >
+                          +25 Restock
+                        </button>
+                        {onUpdateProduct && (
+                          <button
+                            onClick={() => openDetailedSettings(item)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <SlidersHorizontal className="w-3 h-3" /> Settings
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -278,7 +450,7 @@ export const DashboardScreen: React.FC<Props> = ({
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={handlePhotoChange}
+                      onChange={(e) => handlePhotoChange(e, 'new')}
                       className="hidden"
                     />
                   </label>
@@ -337,7 +509,7 @@ export const DashboardScreen: React.FC<Props> = ({
                 className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600">Price (₵)</label>
                 <input
@@ -359,6 +531,17 @@ export const DashboardScreen: React.FC<Props> = ({
                   className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
                 />
               </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Low Alert</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={newThreshold}
+                  onChange={(e) => setNewThreshold(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -374,6 +557,173 @@ export const DashboardScreen: React.FC<Props> = ({
               >
                 Save Product
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Detailed Item Settings Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleSaveDetailedSettings}
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-800">Detailed Item Settings</h3>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                Item Picture
+              </label>
+              <div className="flex items-center gap-3">
+                <div className="w-16 h-16 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                  {editImageUrl ? (
+                    <img src={editImageUrl} alt={editName} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-2xl">{editingItem.icon}</span>
+                  )}
+                </div>
+                <div className="flex-1 space-y-1.5">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-emerald-800" />
+                    <span>{uploadingPhoto ? 'Processing...' : 'Replace Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handlePhotoChange(e, 'edit')}
+                      className="hidden"
+                    />
+                  </label>
+                  {editImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setEditImageUrl('')}
+                      className="ml-2 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      <X className="w-3 h-3" /> Use Emoji
+                    </button>
+                  )}
+                  <input
+                    type="url"
+                    placeholder="Or paste image URL (https://...)"
+                    value={editImageUrl.startsWith('data:') ? '' : editImageUrl}
+                    onChange={(e) => setEditImageUrl(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">SKU Code</label>
+                <input
+                  required
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Category</label>
+                <select
+                  value={editCat}
+                  onChange={(e) => setEditCat(e.target.value as Product['category'])}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                >
+                  <option value="Coffee">Coffee</option>
+                  <option value="Pastry">Pastry</option>
+                  <option value="Cold Drinks">Cold Drinks</option>
+                  <option value="Merch">Merch</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Product Name</label>
+              <input
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Price (₵)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  value={editPrice}
+                  onChange={(e) => setEditPrice(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Stock Qty</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={editStock}
+                  onChange={(e) => setEditStock(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Low Alert</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={editThreshold}
+                  onChange={(e) => setEditThreshold(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              {onDeleteProduct ? (
+                <button
+                  type="button"
+                  onClick={handleDeleteCurrentItem}
+                  disabled={savingEdit}
+                  className="px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-xl inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Item
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-4 py-2 text-xs font-semibold bg-emerald-900 text-white rounded-xl hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {savingEdit ? 'Saving...' : 'Save Settings'}
+                </button>
+              </div>
             </div>
           </form>
         </div>
