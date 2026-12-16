@@ -30,12 +30,20 @@ export const DerraLogoMark: React.FC<{ size?: number }> = ({ size = 34 }) => (
   </svg>
 );
 
-export const DerraFullLogo: React.FC = () => (
-  <div className="flex items-center gap-2.5 select-none">
-    <DerraLogoMark size={34} />
-    <div className="leading-none">
-      <span className="text-lg font-extrabold tracking-tight text-emerald-900">Derra </span>
-      <span className="text-lg font-extrabold tracking-tight text-slate-800">POS</span>
+export const DerraFullLogo: React.FC = () => {
+  const logoSrc = `${import.meta.env.BASE_URL}derra-logo.jpg`;
+
+  return (
+    <div className="flex items-center gap-2.5 select-none">
+      <img
+        src={logoSrc}
+        alt="Derra POS"
+        className="w-9 h-9 rounded-lg object-cover shrink-0"
+      />
+      <div className="leading-none">
+        <span className="text-lg font-extrabold tracking-tight text-emerald-900">Derra </span>
+        <span className="text-lg font-extrabold tracking-tight text-slate-800">POS</span>
+      </div>
     </div>
-  </div>
-);
+  );
+};
