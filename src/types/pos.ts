@@ -6,11 +6,12 @@ export interface Product {
   id: string;
   sku: string;
   name: string;
-  category: Exclude<Category, 'All'>;
+  category: Category;
   price: number;
   stock: number;
   low_stock_threshold: number;
   icon: string;
+  image_url?: string | null;
 }
 
 export interface CartItem {
