@@ -5,6 +5,8 @@ export interface StoreSettings {
   phone: string;
   taxRatePercent: number;
   receiptFooter: string;
+  defaultLowStockThreshold: number;
+  blockOutOfStockSales: boolean;
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -14,6 +16,8 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   phone: '0555057204',
   taxRatePercent: 8,
   receiptFooter: 'Thank you for your patronage! Goods sold are not returnable without receipt.',
+  defaultLowStockThreshold: 15,
+  blockOutOfStockSales: true,
 };
 
 const STORAGE_KEY = 'derra_pos_store_settings_v1';
