@@ -138,8 +138,18 @@ export const CheckoutScreen: React.FC<Props> = ({
                 }`}
               >
                 <div>
-                  <div className="w-full h-16 sm:h-20 rounded-lg bg-[#f6f8f7] flex items-center justify-center text-2xl sm:text-3xl mb-2.5 group-hover:scale-105 transition-transform">
-                    {product.icon}
+                  <div className="w-full h-16 sm:h-20 rounded-lg bg-[#f6f8f7] flex items-center justify-center overflow-hidden mb-2.5">
+                    {product.image_url ? (
+                      <img
+                        src={product.image_url}
+                        alt={product.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    ) : (
+                      <span className="text-2xl sm:text-3xl group-hover:scale-105 transition-transform">
+                        {product.icon}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs font-bold text-slate-800 line-clamp-1">{product.name}</p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{product.sku}</p>
@@ -216,7 +226,15 @@ export const CheckoutScreen: React.FC<Props> = ({
                   className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-xl">{product.icon}</span>
+                    {product.image_url ? (
+                      <img
+                        src={product.image_url}
+                        alt={product.name}
+                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200"
+                      />
+                    ) : (
+                      <span className="text-xl shrink-0">{product.icon}</span>
+                    )}
                     <div className="truncate">
                       <p className="text-xs font-bold text-slate-800 truncate">{product.name}</p>
                       <p className="text-[11px] text-slate-500">
