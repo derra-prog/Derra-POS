@@ -22,6 +22,7 @@ import { DashboardScreen } from './components/DashboardScreen';
 import { LoyaltyScreen } from './components/LoyaltyScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { ManagementPanel } from './components/ManagementPanel';
+import { LoadingScreen } from './components/LoadingScreen';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { INITIAL_CUSTOMERS, INITIAL_ORDERS, INITIAL_PRODUCTS } from './lib/seedData';
 import { CartItem, Customer, OrderRecord, PaymentMethod, Product } from './types/pos';
@@ -43,6 +44,7 @@ interface StaffProfile {
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
 
   const [activeTab, setActiveTab] = useState<ExtendedTab>('register');
@@ -104,48 +106,53 @@ export function App() {
     if (!supabase || !session?.user) return;
 
     const loadAll = async () => {
-      const [{ data: profileData }, { data: prodData }, { data: custData }, { data: ordData }] =
-        await Promise.all([
-          supabase.from('staff_profiles').select('*').eq('id', session.user.id).single(),
-          supabase.from('products').select('*').order('sku'),
-          supabase.from('customers').select('*').order('points', { ascending: false }),
-          supabase
-            .from('orders')
-            .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
-            .order('created_at', { ascending: false })
-            .limit(50),
-        ]);
+      setDataLoading(true);
+      try {
+        const [{ data: profileData }, { data: prodData }, { data: custData }, { data: ordData }] =
+          await Promise.all([
+            supabase.from('staff_profiles').select('*').eq('id', session.user.id).single(),
+            supabase.from('products').select('*').order('sku'),
+            supabase.from('customers').select('*').order('points', { ascending: false }),
+            supabase
+              .from('orders')
+              .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
+              .order('created_at', { ascending: false })
+              .limit(50),
+          ]);
 
-      if (profileData) {
-        setStaffProfile(profileData as StaffProfile);
-      } else {
-        setStaffProfile({
-          id: session.user.id,
-          email: session.user.email || '',
-          full_name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'Staff',
-          role: 'cashier',
-        });
-      }
+        if (profileData) {
+          setStaffProfile(profileData as StaffProfile);
+        } else {
+          setStaffProfile({
+            id: session.user.id,
+            email: session.user.email || '',
+            full_name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'Staff',
+            role: 'cashier',
+          });
+        }
 
-      if (prodData && prodData.length > 0) setProducts(prodData as Product[]);
-      if (custData && custData.length > 0) setCustomers(custData as Customer[]);
-      if (ordData) {
-        const mapped: OrderRecord[] = ordData.map((o: any) => ({
-          id: o.id,
-          receipt_number: o.receipt_number,
-          customer_id: o.customer_id,
-          customer_name: o.customers?.full_name || 'Walk-in Guest',
-          subtotal: Number(o.subtotal),
-          discount: Number(o.discount),
-          tax: Number(o.tax),
-          total: Number(o.total),
-          payment_method: o.payment_method,
-          points_earned: o.points_earned,
-          status: o.status,
-          created_at: o.created_at,
-          items: o.order_items || [],
-        }));
-        setOrders(mapped);
+        if (prodData && prodData.length > 0) setProducts(prodData as Product[]);
+        if (custData && custData.length > 0) setCustomers(custData as Customer[]);
+        if (ordData) {
+          const mapped: OrderRecord[] = ordData.map((o: any) => ({
+            id: o.id,
+            receipt_number: o.receipt_number,
+            customer_id: o.customer_id,
+            customer_name: o.customers?.full_name || 'Walk-in Guest',
+            subtotal: Number(o.subtotal),
+            discount: Number(o.discount),
+            tax: Number(o.tax),
+            total: Number(o.total),
+            payment_method: o.payment_method,
+            points_earned: o.points_earned,
+            status: o.status,
+            created_at: o.created_at,
+            items: o.order_items || [],
+          }));
+          setOrders(mapped);
+        }
+      } finally {
+        setDataLoading(false);
       }
     };
 
@@ -317,9 +324,10 @@ export function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center text-sm">
-        Loading Derra POS...
-      </div>
+      <LoadingScreen
+        message="Loading Derra POS..."
+        subtext="Checking session & store access"
+      />
     );
   }
 
@@ -352,6 +360,13 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+      {dataLoading && (
+        <LoadingScreen
+          message="Syncing Derra POS..."
+          subtext="Refreshing products, orders & loyalty records"
+        />
+      )}
+
       {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
@@ -504,6 +519,7 @@ export function App() {
               cart={cart}
               selectedCustomerId={selectedCustomerId}
               discount={discount}
+              storeSettings={storeSettings}
               onSelectCustomer={setSelectedCustomerId}
               onSetDiscount={setDiscount}
               onAddToCart={handleAddToCart}
@@ -524,6 +540,7 @@ export function App() {
             <LoyaltyScreen
               customers={customers}
               orders={orders}
+              storeSettings={storeSettings}
               onAddCustomer={handleAddCustomer}
             />
           )}
