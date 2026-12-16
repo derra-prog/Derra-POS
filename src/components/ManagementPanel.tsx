@@ -1,251 +1,352 @@
-import React, { useEffect, useState } from 'react';
-import { Shield, Store, Users, CheckCircle2, Smartphone, Download } from 'lucide-react';
-import { supabase } from '../lib/supabase';
-import { StoreSettings, saveStoreSettings } from '../config/storeConfig';
+import React, { useState } from 'react';
+import { Check, Eye, RotateCcw, Settings, Shield, Smartphone } from 'lucide-react';
+import {
+  DEFAULT_STORE_SETTINGS,
+  StoreSettings,
+  formatGHS,
+  saveStoreSettings,
+} from '../config/storeConfig';
+import { OrderRecord } from '../types/pos';
+import { ReceiptPrintPreview } from './ReceiptPrintPreview';
 
-interface StaffMember {
-  id: string;
-  email: string;
-  full_name: string;
-  role: 'cashier' | 'manager';
-  created_at: string;
-}
-
-interface ManagementPanelProps {
+interface Props {
   mode: 'staff' | 'settings';
   currentUserId?: string;
   storeSettings: StoreSettings;
   onUpdateSettings: (next: StoreSettings) => void;
-  canInstallApp: boolean;
-  onTriggerInstall: () => void;
+  canInstallApp?: boolean;
+  onTriggerInstall?: () => void;
 }
 
-export function ManagementPanel({
+const SAMPLE_PREVIEW_ORDER: OrderRecord = {
+  id: 'preview-order',
+  receipt_number: 'RCP-4820',
+  customer_id: null,
+  customer_name: 'Walk-in Guest',
+  subtotal: 45.0,
+  discount: 0,
+  tax: 3.6,
+  total: 48.6,
+  payment_method: 'Mobile Money',
+  points_earned: 486,
+  status: 'Completed',
+  created_at: new Date().toISOString(),
+  items: [
+    {
+      product_name: 'Spiced Ginger Latte',
+      unit_price: 25.0,
+      quantity: 1,
+      line_total: 25.0,
+    },
+    {
+      product_name: 'Meat Pie',
+      unit_price: 10.0,
+      quantity: 2,
+      line_total: 20.0,
+    },
+  ],
+};
+
+export const ManagementPanel: React.FC<Props> = ({
   mode,
   currentUserId,
   storeSettings,
   onUpdateSettings,
   canInstallApp,
   onTriggerInstall,
-}: ManagementPanelProps) {
-  const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [loadingStaff, setLoadingStaff] = useState(false);
-  const [form, setForm] = useState<StoreSettings>(storeSettings);
-  const [savedNotice, setSavedNotice] = useState(false);
+}) => {
+  const [draft, setDraft] = useState<StoreSettings>(storeSettings);
+  const [savedBanner, setSavedBanner] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
 
-  useEffect(() => {
-    setForm(storeSettings);
-  }, [storeSettings]);
-
-  useEffect(() => {
-    if (mode !== 'staff' || !supabase) return;
-    setLoadingStaff(true);
-    supabase
-      .from('staff_profiles')
-      .select('*')
-      .order('created_at', { ascending: true })
-      .then(({ data }) => {
-        if (data) setStaff(data as StaffMember[]);
-        setLoadingStaff(false);
-      });
-  }, [mode]);
-
-  const handleRoleToggle = async (member: StaffMember) => {
-    if (!supabase || member.id === currentUserId) return;
-    const nextRole = member.role === 'manager' ? 'cashier' : 'manager';
-    const { error } = await supabase
-      .from('staff_profiles')
-      .update({ role: nextRole })
-      .eq('id', member.id);
-
-    if (!error) {
-      setStaff((prev) =>
-        prev.map((m) => (m.id === member.id ? { ...m, role: nextRole } : m))
-      );
-    }
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: StoreSettings = {
+      ...draft,
+      businessName: draft.businessName.trim() || DEFAULT_STORE_SETTINGS.businessName,
+      tagline: draft.tagline.trim(),
+      location: draft.location.trim(),
+      phone: draft.phone.trim(),
+      taxRatePercent: Math.max(0, Math.min(100, Number(draft.taxRatePercent) || 0)),
+      defaultLowStockThreshold: Math.max(0, Math.floor(Number(draft.defaultLowStockThreshold) || 0)),
+      receiptFooter: draft.receiptFooter.trim(),
+    };
+    saveStoreSettings(cleaned);
+    onUpdateSettings(cleaned);
+    setDraft(cleaned);
+    setSavedBanner(true);
+    setTimeout(() => setSavedBanner(false), 2500);
   };
 
-  const handleSaveStore = (e: React.FormEvent) => {
-    e.preventDefault();
-    saveStoreSettings(form);
-    onUpdateSettings(form);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3000);
+  const handleResetDefaults = () => {
+    setDraft(DEFAULT_STORE_SETTINGS);
+    saveStoreSettings(DEFAULT_STORE_SETTINGS);
+    onUpdateSettings(DEFAULT_STORE_SETTINGS);
+    setSavedBanner(true);
+    setTimeout(() => setSavedBanner(false), 2500);
   };
 
   if (mode === 'staff') {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <Shield className="w-5 h-5 text-emerald-800" />
           <div>
-            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Users className="w-5 h-5 text-emerald-800" /> Staff Accounts & Permissions
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Staff can register on the login screen; promote or demote Cashier and Manager access here.
+            <h2 className="text-base font-bold text-slate-800">Staff & Access Roles</h2>
+            <p className="text-xs text-slate-500">
+              Manage cashier checkout access and manager inventory/settings permissions
             </p>
           </div>
         </div>
-
-        {loadingStaff ? (
-          <p className="text-sm text-slate-500 py-6">Loading staff accounts...</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
-                  <th className="py-2.5 px-3">Staff Name</th>
-                  <th className="py-2.5 px-3">Email</th>
-                  <th className="py-2.5 px-3">Role</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {staff.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-3 font-semibold text-slate-900">
-                      {m.full_name} {m.id === currentUserId && <span className="text-xs text-emerald-700">(You)</span>}
-                    </td>
-                    <td className="py-3 px-3 text-slate-600">{m.email}</td>
-                    <td className="py-3 px-3">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${
-                          m.role === 'manager'
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        <Shield className="w-3 h-3" /> {m.role}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      {m.id === currentUserId ? (
-                        <span className="text-xs text-slate-400">Active Manager</span>
-                      ) : (
-                        <button
-                          onClick={() => handleRoleToggle(m)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-emerald-900 transition"
-                        >
-                          Make {m.role === 'manager' ? 'Cashier' : 'Manager'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/70 text-xs text-slate-600 space-y-1">
+          <p>
+            <span className="font-bold text-slate-800">Cashier:</span> Checkout register, loyalty
+            lookup, and receipt history.
+          </p>
+          <p>
+            <span className="font-bold text-slate-800">Manager:</span> Full access to sales
+            analytics, detailed inventory settings, CSV exports, and store/receipt configuration.
+          </p>
+          {currentUserId && (
+            <p className="text-[11px] text-slate-400 pt-1 font-mono">Session ID: {currentUserId}</p>
+          )}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div className="space-y-5">
       <form
-        onSubmit={handleSaveStore}
-        className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4"
+        onSubmit={handleSave}
+        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-6"
       >
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Store className="w-5 h-5 text-emerald-800" /> Store & Receipt Branding
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Customize business details printed on customer receipts and headers.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <Settings className="w-5 h-5 text-emerald-800" />
+            <div>
+              <h2 className="text-base font-bold text-slate-800">
+                Store, Inventory & Receipt Settings
+              </h2>
+              <p className="text-xs text-slate-500">
+                Configure store details, stock alert rules, and thermal receipt layout
+              </p>
+            </div>
           </div>
-          {savedNotice && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
-              <CheckCircle2 className="w-4 h-4" /> Saved
-            </span>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Business Name</label>
-            <input
-              type="text"
-              value={form.businessName}
-              onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Phone</label>
-            <input
-              type="text"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Location / Address</label>
-            <input
-              type="text"
-              value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Tax / VAT Rate (%)</label>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              max="50"
-              value={form.taxRatePercent}
-              onChange={(e) => setForm({ ...form, taxRatePercent: Number(e.target.value) })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPreview(true)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-800" /> Preview Receipt
+            </button>
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Check className="w-3.5 h-3.5" /> Save Settings
+            </button>
           </div>
         </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">Receipt Footer Message</label>
-          <textarea
-            rows={2}
-            value={form.receiptFooter}
-            onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
+        {savedBanner && (
+          <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+            Settings saved and applied across Derra POS.
+          </div>
+        )}
+
+        {/* Store Identity */}
+        <div className="space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Store Identity
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Business Name</label>
+              <input
+                type="text"
+                value={draft.businessName}
+                onChange={(e) => setDraft({ ...draft, businessName: e.target.value })}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Tagline</label>
+              <input
+                type="text"
+                value={draft.tagline}
+                onChange={(e) => setDraft({ ...draft, tagline: e.target.value })}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Location</label>
+              <input
+                type="text"
+                value={draft.location}
+                onChange={(e) => setDraft({ ...draft, location: e.target.value })}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Phone Number</label>
+              <input
+                type="text"
+                value={draft.phone}
+                onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+          </div>
         </div>
 
-        <button
-          type="submit"
-          className="px-5 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold transition"
-        >
-          Save Store Settings
-        </button>
+        {/* Inventory & Stock Rules */}
+        <div className="space-y-3 pt-4 border-t border-slate-100">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Inventory & Stock Controls
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs font-semibold text-slate-600">
+                Default Low-Stock Alert Threshold (units)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={draft.defaultLowStockThreshold}
+                onChange={(e) =>
+                  setDraft({ ...draft, defaultLowStockThreshold: Number(e.target.value) })
+                }
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div className="flex items-end">
+              <label className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-slate-700">Block Out-of-Stock Sales</p>
+                  <p className="text-[11px] text-slate-500">
+                    Prevent adding items with 0 stock at checkout
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.blockOutOfStockSales}
+                  onChange={(e) => setDraft({ ...draft, blockOutOfStockSales: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-800"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {/* Tax & Receipt Print Accuracy */}
+        <div className="space-y-3 pt-4 border-t border-slate-100">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Tax & Receipt Print Accuracy
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Tax Rate (%)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={draft.taxRatePercent}
+                onChange={(e) => setDraft({ ...draft, taxRatePercent: Number(e.target.value) })}
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Thermal Roll Width</label>
+              <select
+                value={draft.receiptPaperWidth}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    receiptPaperWidth: e.target.value as '80mm' | '58mm',
+                  })
+                }
+                className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+              >
+                <option value="80mm">80mm Standard Thermal Receipt</option>
+                <option value="58mm">58mm Compact Thermal Receipt</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+              <span className="text-xs font-semibold text-slate-700">Show Tax Line on Receipt</span>
+              <input
+                type="checkbox"
+                checked={draft.showTaxOnReceipt}
+                onChange={(e) => setDraft({ ...draft, showTaxOnReceipt: e.target.checked })}
+                className="w-4 h-4 accent-emerald-800"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+              <span className="text-xs font-semibold text-slate-700">
+                Show Loyalty Points on Receipt
+              </span>
+              <input
+                type="checkbox"
+                checked={draft.showLoyaltyPointsOnReceipt}
+                onChange={(e) =>
+                  setDraft({ ...draft, showLoyaltyPointsOnReceipt: e.target.checked })
+                }
+                className="w-4 h-4 accent-emerald-800"
+              />
+            </label>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Receipt Footer Message</label>
+            <textarea
+              rows={2}
+              value={draft.receiptFooter}
+              onChange={(e) => setDraft({ ...draft, receiptFooter: e.target.value })}
+              className="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
+            />
+          </div>
+        </div>
+
+        {canInstallApp && onTriggerInstall && (
+          <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+            <div className="text-xs text-slate-600">
+              <p className="font-semibold text-slate-800">Installable PWA Available</p>
+              <p className="text-[11px] text-slate-500">
+                Add {draft.businessName} ({formatGHS(SAMPLE_PREVIEW_ORDER.total)} sample) to home
+                screen
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onTriggerInstall}
+              className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Smartphone className="w-4 h-4" /> Install App
+            </button>
+          </div>
+        )}
       </form>
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm flex flex-col justify-between space-y-4">
-        <div>
-          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <Smartphone className="w-5 h-5 text-emerald-800" /> Phone & Tablet App
-          </h3>
-          <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-            Install <strong>Derra POS</strong> on your phone or tablet for full-screen register access without browser address bars:
-          </p>
-          <ul className="text-xs text-slate-600 mt-3 space-y-1.5 list-disc pl-4">
-            <li><strong>Android (Chrome):</strong> Tap the menu (⋮) → <em>Install app</em> or <em>Add to Home screen</em>.</li>
-            <li><strong>iPhone / iPad (Safari):</strong> Tap <em>Share</em> → <em>Add to Home Screen</em>.</li>
-          </ul>
-        </div>
-
-        {canInstallApp && (
-          <button
-            type="button"
-            onClick={onTriggerInstall}
-            className="w-full py-2.5 px-4 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition"
-          >
-            <Download className="w-4 h-4" /> Install Derra POS App Now
-          </button>
-        )}
-      </div>
+      {showPreview && (
+        <ReceiptPrintPreview
+          order={SAMPLE_PREVIEW_ORDER}
+          storeSettings={draft}
+          onClose={() => setShowPreview(false)}
+        />
+      )}
     </div>
   );
-}
+};
