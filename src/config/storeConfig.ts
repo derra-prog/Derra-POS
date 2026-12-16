@@ -7,6 +7,9 @@ export interface StoreSettings {
   receiptFooter: string;
   defaultLowStockThreshold: number;
   blockOutOfStockSales: boolean;
+  showTaxOnReceipt: boolean;
+  showLoyaltyPointsOnReceipt: boolean;
+  receiptPaperWidth: '80mm' | '58mm';
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -18,6 +21,9 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   receiptFooter: 'Thank you for your patronage! Goods sold are not returnable without receipt.',
   defaultLowStockThreshold: 15,
   blockOutOfStockSales: true,
+  showTaxOnReceipt: true,
+  showLoyaltyPointsOnReceipt: true,
+  receiptPaperWidth: '80mm',
 };
 
 const STORAGE_KEY = 'derra_pos_store_settings_v1';
