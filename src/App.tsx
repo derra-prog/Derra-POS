@@ -164,10 +164,14 @@ export function App() {
   };
 
   const handleAddToCart = (product: Product) => {
+    if (storeSettings.blockOutOfStockSales && product.stock <= 0) return;
+
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
-        if (existing.quantity >= product.stock) return prev;
+        if (storeSettings.blockOutOfStockSales && existing.quantity >= product.stock) {
+          return prev;
+        }
         return prev.map((i) =>
           i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
         );
@@ -179,11 +183,14 @@ export function App() {
   const handleUpdateQty = (productId: string, delta: number) => {
     setCart((prev) =>
       prev
-        .map((item) =>
-          item.product.id === productId
-            ? { ...item, quantity: Math.max(0, item.quantity + delta) }
-            : item
-        )
+        .map((item) => {
+          if (item.product.id !== productId) return item;
+          const nextQty = Math.max(0, item.quantity + delta);
+          if (storeSettings.blockOutOfStockSales && delta > 0 && nextQty > item.product.stock) {
+            return item;
+          }
+          return { ...item, quantity: nextQty };
+        })
         .filter((item) => item.quantity > 0)
     );
   };
@@ -284,6 +291,30 @@ export function App() {
       }
     }
     setProducts((prev) => [...prev, { ...prod, id: crypto.randomUUID() }]);
+  };
+
+  const handleUpdateProduct = async (productId: string, updates: Partial<Product>) => {
+    if (supabase) {
+      await supabase.from('products').update(updates).eq('id', productId);
+    }
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, ...updates } : p))
+    );
+    setCart((prev) =>
+      prev.map((item) =>
+        item.product.id === productId
+          ? { ...item, product: { ...item.product, ...updates } }
+          : item
+      )
+    );
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    if (supabase) {
+      await supabase.from('products').delete().eq('id', productId);
+    }
+    setProducts((prev) => prev.filter((p) => p.id !== productId));
+    setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
   const handleAddCustomer = async (
@@ -496,114 +527,4 @@ export function App() {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-bold text-sm text-emerald-950">{storeSettings.businessName}</span>
-          {activeTab === 'register' && cartCount > 0 ? (
-            <a
-              href="#mobile-cart-section"
-              className="px-2.5 py-1 rounded-full bg-emerald-900 text-white text-xs font-bold flex items-center gap-1"
-            >
-              <ShoppingBag className="w-3.5 h-3.5" /> {cartCount} · {formatGHS(cartTotal)}
-            </a>
-          ) : (
-            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-              {staffProfile?.role || 'POS'}
-            </span>
-          )}
-        </header>
-
-        <main className="flex-1 max-w-[1400px] w-full mx-auto p-3 sm:p-6">
-          {activeTab === 'register' && (
-            <CheckoutScreen
-              products={products}
-              customers={customers}
-              cart={cart}
-              selectedCustomerId={selectedCustomerId}
-              discount={discount}
-              storeSettings={storeSettings}
-              onSelectCustomer={setSelectedCustomerId}
-              onSetDiscount={setDiscount}
-              onAddToCart={handleAddToCart}
-              onUpdateQty={handleUpdateQty}
-              onClearCart={() => setCart([])}
-              onCompleteSale={handleCompleteSale}
-            />
-          )}
-          {activeTab === 'dashboard' && isManager && (
-            <DashboardScreen
-              products={products}
-              orders={orders}
-              onRestockProduct={handleRestockProduct}
-              onAddProduct={handleAddProduct}
-            />
-          )}
-          {activeTab === 'loyalty' && (
-            <LoyaltyScreen
-              customers={customers}
-              orders={orders}
-              storeSettings={storeSettings}
-              onAddCustomer={handleAddCustomer}
-            />
-          )}
-          {activeTab === 'staff' && isManager && (
-            <ManagementPanel
-              mode="staff"
-              currentUserId={session?.user?.id}
-              storeSettings={storeSettings}
-              onUpdateSettings={setStoreSettings}
-              canInstallApp={!!installPrompt}
-              onTriggerInstall={handleInstallApp}
-            />
-          )}
-          {activeTab === 'settings' && isManager && (
-            <ManagementPanel
-              mode="settings"
-              currentUserId={session?.user?.id}
-              storeSettings={storeSettings}
-              onUpdateSettings={setStoreSettings}
-              canInstallApp={!!installPrompt}
-              onTriggerInstall={handleInstallApp}
-            />
-          )}
-        </main>
-
-        {/* Mobile Bottom Navigation Bar */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex items-center justify-around py-1.5 z-30">
-          <button
-            onClick={() => selectTab('register')}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-              activeTab === 'register' ? 'text-emerald-900' : 'text-slate-500'
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4" /> Register
-          </button>
-          {isManager && (
-            <button
-              onClick={() => selectTab('dashboard')}
-              className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-                activeTab === 'dashboard' ? 'text-emerald-900' : 'text-slate-500'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" /> Inventory
-            </button>
-          )}
-          <button
-            onClick={() => selectTab('loyalty')}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-              activeTab === 'loyalty' ? 'text-emerald-900' : 'text-slate-500'
-            }`}
-          >
-            <Users className="w-4 h-4" /> Receipts
-          </button>
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 text-slate-500"
-          >
-            <Menu className="w-4 h-4" /> More
-          </button>
-        </nav>
-      </div>
-    </div>
-  );
-}
-
-export default App;
+          <span className="
