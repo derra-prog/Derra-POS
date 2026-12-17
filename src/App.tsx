@@ -25,6 +25,18 @@ import {
   CheckCircle2,
   UserPlus,
   KeyRound,
+  Banknote,
+  PauseCircle,
+  PlayCircle,
+  Clock,
+  Wifi,
+  WifiOff,
+  Printer,
+  Share2,
+  PackagePlus,
+  ScanBarcode,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { Session } from '@supabase/supabase-js';
 import { DerraFullLogo } from './components/BrandLogo';
@@ -48,11 +60,14 @@ type ExtendedTab =
   | 'dashboard'
   | 'accounting'
   | 'reports'
+  | 'shift'
+  | 'debtors'
+  | 'suppliers'
   | 'loyalty'
   | 'staff'
   | 'settings';
 
-type ExtendedPaymentMethod = PaymentMethod | 'MoMo';
+type ExtendedPaymentMethod = 'Cash' | 'MoMo' | 'Mobile Money' | 'Credit Tab' | PaymentMethod;
 type ReportPeriod = 'all' | 'today' | '7d' | '30d';
 
 interface StaffProfile {
@@ -78,6 +93,46 @@ interface ExpenseEntry {
   reference?: string;
 }
 
+interface ParkedCart {
+  id: string;
+  label: string;
+  items: CartItem[];
+  customerId: string;
+  discount: number;
+  parkedAt: string;
+}
+
+interface DebtorEntry {
+  id: string;
+  customer_id: string | null;
+  customer_name: string;
+  phone?: string;
+  receipt_number: string;
+  total_amount: number;
+  paid_amount: number;
+  created_at: string;
+}
+
+interface SupplierPurchase {
+  id: string;
+  supplier_name: string;
+  product_id: string;
+  product_name: string;
+  quantity: number;
+  unit_cost: number;
+  total_cost: number;
+  date: string;
+}
+
+interface ShiftState {
+  isOpen: boolean;
+  openedAt: string | null;
+  openedBy: string;
+  openingFloat: number;
+  closedAt: string | null;
+  countedCash: number | null;
+}
+
 interface AccountingConfig {
   taxLabel: string;
   fiscalStartMonth: string;
@@ -93,6 +148,9 @@ interface MomoPromptConfig {
   merchantCode: string;
   webhookUrl: string;
   autoPromptOnMomo: boolean;
+  payerConfirmChannel: 'SMS Receipt' | 'WhatsApp Receipt' | 'USSD / Wallet Push';
+  payeeConfirmEnabled: boolean;
+  payerConfirmEnabled: boolean;
 }
 
 interface MomoPromptLog {
@@ -102,19 +160,39 @@ interface MomoPromptLog {
   reference: string;
   provider: string;
   status: 'Sent' | 'Confirmed' | 'Failed';
+  payerConfirmed: boolean;
+  payeeConfirmed: boolean;
   created_at: string;
 }
 
-const EXPENSES_STORAGE_KEY = 'derra_pos_expenses_v1';
-const ACCT_SETTINGS_KEY = 'derra_pos_accounting_cfg_v1';
-const MOMO_SETTINGS_KEY = 'derra_pos_momo_cfg_v1';
-const STAFF_ROSTER_KEY = 'derra_pos_staff_roster_v1';
+interface PaidReceiptModalData {
+  order: OrderRecord;
+  method: ExtendedPaymentMethod;
+  tendered?: number;
+  changeDue?: number;
+  momoStatus?: 'Sent' | 'Confirmed' | 'Failed';
+  momoRef?: string;
+  payerPhone?: string;
+}
+
+const KEYS = {
+  expenses: 'derra_pos_expenses_v2',
+  acctCfg: 'derra_pos_accounting_cfg_v2',
+  momoCfg: 'derra_pos_momo_cfg_v2',
+  staff: 'derra_pos_staff_roster_v2',
+  parked: 'derra_pos_parked_carts_v1',
+  debtors: 'derra_pos_debtors_v1',
+  suppliers: 'derra_pos_suppliers_v1',
+  shift: 'derra_pos_shift_v1',
+  offlineQueue: 'derra_pos_offline_queue_v1',
+  costMap: 'derra_pos_cost_map_v1',
+};
 
 const DEFAULT_ACCT_CONFIG: AccountingConfig = {
   taxLabel: 'VAT / Levy',
   fiscalStartMonth: 'January',
   lowStockThreshold: 5,
-  receiptFooter: 'Thank you for shopping with us. Goods sold are subject to store policy.',
+  receiptFooter: 'Thank you for shopping with Derra®! Goods sold are subject to store policy.',
   autoPrintReceipt: false,
 };
 
@@ -125,78 +203,36 @@ const DEFAULT_MOMO_CONFIG: MomoPromptConfig = {
   merchantCode: '',
   webhookUrl: '',
   autoPromptOnMomo: true,
+  payerConfirmChannel: 'WhatsApp Receipt',
+  payeeConfirmEnabled: true,
+  payerConfirmEnabled: true,
 };
 
-function loadExpenses(): ExpenseEntry[] {
+const DEFAULT_SHIFT: ShiftState = {
+  isOpen: true,
+  openedAt: new Date().toISOString(),
+  openedBy: 'Store Manager',
+  openingFloat: 200,
+  closedAt: null,
+  countedCash: null,
+};
+
+function readJSON<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(EXPENSES_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as T;
   } catch {
     // ignore storage errors
   }
-  return [
-    {
-      id: 'exp-1',
-      title: 'Monthly Shop Rent Allocation',
-      category: 'Rent & Utilities',
-      amount: 1200,
-      payment_method: 'MoMo',
-      date: new Date().toISOString().slice(0, 10),
-      reference: 'EXP-1001',
-    },
-    {
-      id: 'exp-2',
-      title: 'Electricity & Internet Utility',
-      category: 'Rent & Utilities',
-      amount: 280,
-      payment_method: 'Card',
-      date: new Date().toISOString().slice(0, 10),
-      reference: 'EXP-1002',
-    },
-  ];
+  return fallback;
 }
 
-function loadAcctConfig(): AccountingConfig {
+function saveJSON(key: string, value: unknown) {
   try {
-    const raw = localStorage.getItem(ACCT_SETTINGS_KEY);
-    if (raw) return { ...DEFAULT_ACCT_CONFIG, ...JSON.parse(raw) };
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_ACCT_CONFIG;
-}
-
-function loadMomoConfig(): MomoPromptConfig {
-  try {
-    const raw = localStorage.getItem(MOMO_SETTINGS_KEY);
-    if (raw) return { ...DEFAULT_MOMO_CONFIG, ...JSON.parse(raw) };
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_MOMO_CONFIG;
-}
-
-function loadStaffRoster(): StaffProfile[] {
-  try {
-    const raw = localStorage.getItem(STAFF_ROSTER_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {
-    // ignore storage errors
-  }
-  return [
-    {
-      id: 'staff-mgr-1',
-      full_name: 'Store Manager',
-      email: 'manager@derra.local',
-      role: 'manager',
-    },
-    {
-      id: 'staff-csh-1',
-      full_name: 'Front Desk Cashier',
-      email: 'cashier@derra.local',
-      role: 'cashier',
-    },
-  ];
 }
 
 export function App() {
@@ -204,24 +240,66 @@ export function App() {
   const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
   const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
-  const [staffRoster, setStaffRoster] = useState<StaffProfile[]>(loadStaffRoster);
+  const [staffRoster, setStaffRoster] = useState<StaffProfile[]>(() =>
+    readJSON(KEYS.staff, [
+      { id: 'staff-mgr-1', full_name: 'Store Manager', email: 'manager@derra.local', role: 'manager' },
+      { id: 'staff-csh-1', full_name: 'Front Desk Cashier', email: 'cashier@derra.local', role: 'cashier' },
+    ])
+  );
 
   const [activeTab, setActiveTab] = useState<ExtendedTab>('register');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(loadStoreSettings);
-  const [acctConfig, setAcctConfig] = useState<AccountingConfig>(loadAcctConfig);
-  const [momoConfig, setMomoConfig] = useState<MomoPromptConfig>(loadMomoConfig);
+  const [acctConfig, setAcctConfig] = useState<AccountingConfig>(() =>
+    readJSON(KEYS.acctCfg, DEFAULT_ACCT_CONFIG)
+  );
+  const [momoConfig, setMomoConfig] = useState<MomoPromptConfig>(() =>
+    readJSON(KEYS.momoCfg, DEFAULT_MOMO_CONFIG)
+  );
   const [installPrompt, setInstallPrompt] = useState<any>(null);
 
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineQueue, setOfflineQueue] = useState<OrderRecord[]>(() =>
+    readJSON(KEYS.offlineQueue, [])
+  );
+
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [costMap, setCostMap] = useState<Record<string, number>>(() => readJSON(KEYS.costMap, {}));
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
   const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
-  const [expenses, setExpenses] = useState<ExpenseEntry[]>(loadExpenses);
+  const [expenses, setExpenses] = useState<ExpenseEntry[]>(() =>
+    readJSON(KEYS.expenses, [
+      {
+        id: 'exp-1',
+        title: 'Monthly Shop Rent Allocation',
+        category: 'Rent & Utilities',
+        amount: 1200,
+        payment_method: 'MoMo',
+        date: new Date().toISOString().slice(0, 10),
+        reference: 'EXP-1001',
+      },
+    ])
+  );
+  const [parkedCarts, setParkedCarts] = useState<ParkedCart[]>(() => readJSON(KEYS.parked, []));
+  const [debtors, setDebtors] = useState<DebtorEntry[]>(() => readJSON(KEYS.debtors, []));
+  const [supplierLogs, setSupplierLogs] = useState<SupplierPurchase[]>(() =>
+    readJSON(KEYS.suppliers, [])
+  );
+  const [shift, setShift] = useState<ShiftState>(() => readJSON(KEYS.shift, DEFAULT_SHIFT));
+
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
 
-  // Accounting & Reporting local form/filter states
+  // Register Quick Controls (Barcode, Cash Tendered, MoMo Prompt)
+  const [barcodeInput, setBarcodeInput] = useState<string>('');
+  const [cashTendered, setCashTendered] = useState<string>('');
+  const [checkoutPayerPhone, setCheckoutPayerPhone] = useState<string>('');
+  const [paidModal, setPaidModal] = useState<PaidReceiptModalData | null>(null);
+
+  // Accounting & Reporting states
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('all');
   const [expTitle, setExpTitle] = useState<string>('');
   const [expCategory, setExpCategory] = useState<ExpenseEntry['category']>('Rent & Utilities');
@@ -229,9 +307,9 @@ export function App() {
   const [expMethod, setExpMethod] = useState<ExtendedPaymentMethod>('MoMo');
   const [expDate, setExpDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [expRef, setExpRef] = useState<string>('');
-  const [acctSavedBanner, setAcctSavedBanner] = useState<string>('');
+  const [savedBanner, setSavedBanner] = useState<string>('');
 
-  // MoMo Payment Prompt Drawer / Tester state
+  // MoMo Prompt Modal & Logs
   const [momoModalOpen, setMomoModalOpen] = useState<boolean>(false);
   const [momoPhone, setMomoPhone] = useState<string>('');
   const [momoAmount, setMomoAmount] = useState<string>('');
@@ -239,45 +317,46 @@ export function App() {
   const [momoSending, setMomoSending] = useState<boolean>(false);
   const [momoLogs, setMomoLogs] = useState<MomoPromptLog[]>([]);
 
-  // Staff Account Management form states
+  // Shift Form
+  const [floatInput, setFloatInput] = useState<string>(String(DEFAULT_SHIFT.openingFloat));
+  const [countedCashInput, setCountedCashInput] = useState<string>('');
+
+  // Supplier Form
+  const [supName, setSupName] = useState<string>('');
+  const [supProductId, setSupProductId] = useState<string>('');
+  const [supQty, setSupQty] = useState<string>('10');
+  const [supUnitCost, setSupUnitCost] = useState<string>('');
+
+  // Staff Form
   const [newStaffName, setNewStaffName] = useState<string>('');
   const [newStaffEmail, setNewStaffEmail] = useState<string>('');
   const [newStaffRole, setNewStaffRole] = useState<'cashier' | 'manager'>('cashier');
-  const [staffBanner, setStaffBanner] = useState<string>('');
 
+  // Persist local state slices
+  useEffect(() => saveJSON(KEYS.expenses, expenses), [expenses]);
+  useEffect(() => saveJSON(KEYS.acctCfg, acctConfig), [acctConfig]);
+  useEffect(() => saveJSON(KEYS.momoCfg, momoConfig), [momoConfig]);
+  useEffect(() => saveJSON(KEYS.staff, staffRoster), [staffRoster]);
+  useEffect(() => saveJSON(KEYS.parked, parkedCarts), [parkedCarts]);
+  useEffect(() => saveJSON(KEYS.debtors, debtors), [debtors]);
+  useEffect(() => saveJSON(KEYS.suppliers, supplierLogs), [supplierLogs]);
+  useEffect(() => saveJSON(KEYS.shift, shift), [shift]);
+  useEffect(() => saveJSON(KEYS.offlineQueue, offlineQueue), [offlineQueue]);
+  useEffect(() => saveJSON(KEYS.costMap, costMap), [costMap]);
+
+  // Network listeners for Offline Sync Queue
   useEffect(() => {
-    try {
-      localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(expenses));
-    } catch {
-      // ignore storage errors
-    }
-  }, [expenses]);
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACCT_SETTINGS_KEY, JSON.stringify(acctConfig));
-    } catch {
-      // ignore storage errors
-    }
-  }, [acctConfig]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(MOMO_SETTINGS_KEY, JSON.stringify(momoConfig));
-    } catch {
-      // ignore storage errors
-    }
-  }, [momoConfig]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STAFF_ROSTER_KEY, JSON.stringify(staffRoster));
-    } catch {
-      // ignore storage errors
-    }
-  }, [staffRoster]);
-
-  // Capture PWA install prompt on Android / Chrome / Edge
+  // PWA install prompt
   useEffect(() => {
     const handler = (e: Event) => {
       e.preventDefault();
@@ -319,10 +398,9 @@ export function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Load Staff Profile & POS Data
+  // Load Supabase Data
   useEffect(() => {
     if (!supabase || !session?.user) return;
-
     const loadAll = async () => {
       setDataLoading(true);
       try {
@@ -341,7 +419,7 @@ export function App() {
             .from('orders')
             .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
             .order('created_at', { ascending: false })
-            .limit(50),
+            .limit(100),
         ]);
 
         if (profileData) {
@@ -357,11 +435,7 @@ export function App() {
             role: 'manager',
           });
         }
-
-        if (rosterData && rosterData.length > 0) {
-          setStaffRoster(rosterData as StaffProfile[]);
-        }
-
+        if (rosterData && rosterData.length > 0) setStaffRoster(rosterData as StaffProfile[]);
         if (prodData && prodData.length > 0) setProducts(prodData as Product[]);
         if (custData && custData.length > 0) setCustomers(custData as Customer[]);
         if (ordData) {
@@ -386,18 +460,24 @@ export function App() {
         setDataLoading(false);
       }
     };
-
     loadAll();
   }, [session]);
+
+  const showNotice = (msg: string) => {
+    setSavedBanner(msg);
+    setTimeout(() => setSavedBanner(''), 2800);
+  };
 
   const handleSignOut = async () => {
     if (supabase) await supabase.auth.signOut();
   };
 
-  const triggerMomoPrompt = async (phone: string, amount: number, reference: string) => {
+  const triggerMomoPrompt = async (
+    phone: string,
+    amount: number,
+    reference: string
+  ): Promise<MomoPromptLog> => {
     const cleanPhone = phone.replace(/\s+/g, '').trim();
-    if (!cleanPhone || amount <= 0) return;
-
     setMomoSending(true);
     let status: MomoPromptLog['status'] = 'Sent';
 
@@ -408,8 +488,12 @@ export function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             provider: momoConfig.provider,
-            payee_phone: cleanPhone,
+            payer_phone: cleanPhone,
+            payee_phone: momoConfig.payeeNumber,
             merchant_code: momoConfig.merchantCode || momoConfig.payeeNumber,
+            payer_confirm_channel: momoConfig.payerConfirmChannel,
+            notify_payee: momoConfig.payeeConfirmEnabled,
+            notify_payer: momoConfig.payerConfirmEnabled,
             amount,
             currency: 'GHS',
             reference,
@@ -417,42 +501,74 @@ export function App() {
         });
         status = res.ok ? 'Sent' : 'Failed';
       } else {
-        // Local/edge simulation when webhook isn't configured yet
-        await new Promise((r) => setTimeout(r, 450));
+        await new Promise((r) => setTimeout(r, 400));
         status = 'Sent';
       }
     } catch {
       status = 'Failed';
     } finally {
-      const log: MomoPromptLog = {
-        id: crypto.randomUUID(),
-        phone: cleanPhone,
-        amount,
-        reference: reference || `MOMO-${Math.floor(1000 + Math.random() * 9000)}`,
-        provider: momoConfig.provider,
-        status,
-        created_at: new Date().toISOString(),
-      };
-      setMomoLogs((prev) => [log, ...prev.slice(0, 19)]);
       setMomoSending(false);
+    }
+
+    const log: MomoPromptLog = {
+      id: crypto.randomUUID(),
+      phone: cleanPhone || momoConfig.payeeNumber || 'Unassigned',
+      amount,
+      reference: reference || `MOMO-${Math.floor(1000 + Math.random() * 9000)}`,
+      provider: momoConfig.provider,
+      status,
+      payerConfirmed: momoConfig.payerConfirmEnabled && status !== 'Failed',
+      payeeConfirmed: momoConfig.payeeConfirmEnabled && status !== 'Failed',
+      created_at: new Date().toISOString(),
+    };
+    setMomoLogs((prev) => [log, ...prev.slice(0, 29)]);
+    return log;
+  };
+
+  const handleConfirmMomoLog = (id: string) => {
+    setMomoLogs((prev) =>
+      prev.map((l) =>
+        l.id === id
+          ? { ...l, status: 'Confirmed', payerConfirmed: true, payeeConfirmed: true }
+          : l
+      )
+    );
+    if (paidModal && paidModal.momoRef) {
+      setPaidModal({ ...paidModal, momoStatus: 'Confirmed' });
     }
   };
 
   const handleAddToCart = (product: Product) => {
     if (storeSettings.blockOutOfStockSales && product.stock <= 0) return;
-
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
-        if (storeSettings.blockOutOfStockSales && existing.quantity >= product.stock) {
-          return prev;
-        }
+        if (storeSettings.blockOutOfStockSales && existing.quantity >= product.stock) return prev;
         return prev.map((i) =>
           i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
         );
       }
       return [...prev, { product, quantity: 1 }];
     });
+  };
+
+  const handleBarcodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = barcodeInput.trim().toLowerCase();
+    if (!q) return;
+    const match = products.find(
+      (p) =>
+        (p.sku && p.sku.toLowerCase() === q) ||
+        p.name.toLowerCase() === q ||
+        p.name.toLowerCase().includes(q)
+    );
+    if (match) {
+      handleAddToCart(match);
+      showNotice(`Added ${match.name}`);
+      setBarcodeInput('');
+    } else {
+      showNotice('No matching SKU/product found');
+    }
   };
 
   const handleUpdateQty = (productId: string, delta: number) => {
@@ -470,7 +586,58 @@ export function App() {
     );
   };
 
-  const handleCompleteSale = async (method: PaymentMethod | ExtendedPaymentMethod) => {
+  const handleParkCart = () => {
+    if (cart.length === 0) return;
+    const customer = customers.find((c) => c.id === selectedCustomerId);
+    const parked: ParkedCart = {
+      id: crypto.randomUUID(),
+      label: customer?.full_name || `Parked #${parkedCarts.length + 1}`,
+      items: cart,
+      customerId: selectedCustomerId,
+      discount,
+      parkedAt: new Date().toISOString(),
+    };
+    setParkedCarts((prev) => [parked, ...prev]);
+    setCart([]);
+    setDiscount(0);
+    showNotice(`Cart parked as "${parked.label}"`);
+  };
+
+  const handleResumeCart = (parked: ParkedCart) => {
+    setCart(parked.items);
+    setSelectedCustomerId(parked.customerId);
+    setDiscount(parked.discount);
+    setParkedCarts((prev) => prev.filter((p) => p.id !== parked.id));
+  };
+
+  const syncOfflineQueue = async () => {
+    if (!supabase || offlineQueue.length === 0 || !isOnline) return;
+    let synced = 0;
+    const remaining: OrderRecord[] = [];
+    for (const o of offlineQueue) {
+      const { error } = await supabase.rpc('process_pos_checkout', {
+        p_receipt_number: o.receipt_number,
+        p_customer_id: o.customer_id,
+        p_subtotal: o.subtotal,
+        p_discount: o.discount,
+        p_tax: o.tax,
+        p_total: o.total,
+        p_payment_method: o.payment_method,
+        p_points_earned: o.points_earned,
+        p_items: o.items,
+      });
+      if (error) remaining.push(o);
+      else synced += 1;
+    }
+    setOfflineQueue(remaining);
+    showNotice(`Synced ${synced} offline sale(s)`);
+  };
+
+  const handleCompleteSale = async (method: ExtendedPaymentMethod) => {
+    if (cart.length === 0) return;
+    const normalizedMethod: ExtendedPaymentMethod =
+      method === 'Card' || method === 'Mobile Money' ? 'MoMo' : method;
+
     const subtotal = cart.reduce((s, i) => s + i.product.price * i.quantity, 0);
     const effectiveDiscount = Math.min(discount, subtotal);
     const taxRate = (storeSettings.taxRatePercent || 0) / 100;
@@ -488,7 +655,23 @@ export function App() {
       line_total: Number((c.product.price * c.quantity).toFixed(2)),
     }));
 
-    if (supabase) {
+    const newOrder: OrderRecord = {
+      id: crypto.randomUUID(),
+      receipt_number: receiptNumber,
+      customer_id: customer?.id || null,
+      customer_name: customer?.full_name || 'Walk-in Guest',
+      subtotal,
+      discount: effectiveDiscount,
+      tax,
+      total,
+      payment_method: normalizedMethod as PaymentMethod,
+      points_earned: pointsEarned,
+      status: 'Completed',
+      created_at: new Date().toISOString(),
+      items: lineItems,
+    };
+
+    if (supabase && isOnline) {
       await supabase.rpc('process_pos_checkout', {
         p_receipt_number: receiptNumber,
         p_customer_id: customer ? customer.id : null,
@@ -496,17 +679,33 @@ export function App() {
         p_discount: effectiveDiscount,
         p_tax: tax,
         p_total: total,
-        p_payment_method: method,
+        p_payment_method: normalizedMethod,
         p_points_earned: pointsEarned,
         p_items: lineItems,
       });
+    } else if (!isOnline) {
+      setOfflineQueue((prev) => [newOrder, ...prev]);
     }
 
-    if ((method === 'MoMo' || method === 'Mobile Money') && momoConfig.enabled && momoConfig.autoPromptOnMomo) {
-      const targetPhone = (customer as any)?.phone || momoConfig.payeeNumber;
-      if (targetPhone) {
-        await triggerMomoPrompt(targetPhone, total, receiptNumber);
-      }
+    let momoStatus: PaidReceiptModalData['momoStatus'];
+    const targetPhone = checkoutPayerPhone.trim() || (customer as any)?.phone || momoConfig.payeeNumber;
+    if (normalizedMethod === 'MoMo' && momoConfig.enabled && momoConfig.autoPromptOnMomo) {
+      const log = await triggerMomoPrompt(targetPhone, total, receiptNumber);
+      momoStatus = log.status;
+    }
+
+    if (normalizedMethod === 'Credit Tab') {
+      const debt: DebtorEntry = {
+        id: crypto.randomUUID(),
+        customer_id: customer?.id || null,
+        customer_name: customer?.full_name || 'Walk-in Guest',
+        phone: targetPhone || '',
+        receipt_number: receiptNumber,
+        total_amount: total,
+        paid_amount: 0,
+        created_at: new Date().toISOString(),
+      };
+      setDebtors((prev) => [debt, ...prev]);
     }
 
     setProducts((prev) =>
@@ -531,34 +730,58 @@ export function App() {
       );
     }
 
-    const newOrder: OrderRecord = {
-      id: crypto.randomUUID(),
-      receipt_number: receiptNumber,
-      customer_id: customer?.id || null,
-      customer_name: customer?.full_name || 'Walk-in Guest',
-      subtotal,
-      discount: effectiveDiscount,
-      tax,
-      total,
-      payment_method: method as PaymentMethod,
-      points_earned: pointsEarned,
-      status: 'Completed',
-      created_at: new Date().toISOString(),
-      items: lineItems,
-    };
+    const tenderedNum = parseFloat(cashTendered);
+    const effectiveTendered =
+      normalizedMethod === 'Cash' && !isNaN(tenderedNum) && tenderedNum > 0 ? tenderedNum : total;
+    const changeDue = Math.max(0, Number((effectiveTendered - total).toFixed(2)));
 
     setOrders((prev) => [newOrder, ...prev]);
     setCart([]);
     setDiscount(0);
+    setCashTendered('');
+    setCheckoutPayerPhone('');
+
+    setPaidModal({
+      order: newOrder,
+      method: normalizedMethod,
+      tendered: normalizedMethod === 'Cash' ? effectiveTendered : undefined,
+      changeDue: normalizedMethod === 'Cash' ? changeDue : undefined,
+      momoStatus,
+      momoRef: normalizedMethod === 'MoMo' ? receiptNumber : undefined,
+      payerPhone: targetPhone || undefined,
+    });
+  };
+
+  const shareReceiptWhatsApp = (data: PaidReceiptModalData) => {
+    const o = data.order;
+    const lines = [
+      `*${storeSettings.businessName}*`,
+      `Receipt: ${o.receipt_number}`,
+      `Date: ${new Date(o.created_at).toLocaleString()}`,
+      `Payment: ${data.method}`,
+      '------------------------',
+      ...(o.items || []).map(
+        (it) => `${it.quantity}x ${it.product_name} = ${formatGHS(it.line_total || it.unit_price * it.quantity)}`
+      ),
+      '------------------------',
+      `Total: *${formatGHS(o.total)}*`,
+      data.method === 'Cash' && data.changeDue !== undefined
+        ? `Cash Paid: ${formatGHS(data.tendered || o.total)} | Change: ${formatGHS(data.changeDue)}`
+        : '',
+      acctConfig.receiptFooter,
+    ].filter(Boolean);
+
+    const url = `https://wa.me/${(data.payerPhone || '').replace(/\D/g, '')}?text=${encodeURIComponent(
+      lines.join('\n')
+    )}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleRestockProduct = async (productId: string, addQty: number) => {
     const target = products.find((p) => p.id === productId);
     if (!target) return;
     const updatedStock = target.stock + addQty;
-    if (supabase) {
-      await supabase.from('products').update({ stock: updatedStock }).eq('id', productId);
-    }
+    if (supabase) await supabase.from('products').update({ stock: updatedStock }).eq('id', productId);
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, stock: updatedStock } : p))
     );
@@ -576,25 +799,17 @@ export function App() {
   };
 
   const handleUpdateProduct = async (productId: string, updates: Partial<Product>) => {
-    if (supabase) {
-      await supabase.from('products').update(updates).eq('id', productId);
-    }
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? { ...p, ...updates } : p))
-    );
+    if (supabase) await supabase.from('products').update(updates).eq('id', productId);
+    setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, ...updates } : p)));
     setCart((prev) =>
       prev.map((item) =>
-        item.product.id === productId
-          ? { ...item, product: { ...item.product, ...updates } }
-          : item
+        item.product.id === productId ? { ...item, product: { ...item.product, ...updates } } : item
       )
     );
   };
 
   const handleDeleteProduct = async (productId: string) => {
-    if (supabase) {
-      await supabase.from('products').delete().eq('id', productId);
-    }
+    if (supabase) await supabase.from('products').delete().eq('id', productId);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
@@ -617,57 +832,93 @@ export function App() {
     e.preventDefault();
     const parsed = parseFloat(expAmount);
     if (!expTitle.trim() || isNaN(parsed) || parsed <= 0) return;
-
-    const entry: ExpenseEntry = {
-      id: crypto.randomUUID(),
-      title: expTitle.trim(),
-      category: expCategory,
-      amount: Number(parsed.toFixed(2)),
-      payment_method: expMethod,
-      date: expDate || new Date().toISOString().slice(0, 10),
-      reference: expRef.trim() || `EXP-${Math.floor(1000 + Math.random() * 9000)}`,
-    };
-
-    setExpenses((prev) => [entry, ...prev]);
+    setExpenses((prev) => [
+      {
+        id: crypto.randomUUID(),
+        title: expTitle.trim(),
+        category: expCategory,
+        amount: Number(parsed.toFixed(2)),
+        payment_method: expMethod,
+        date: expDate || new Date().toISOString().slice(0, 10),
+        reference: expRef.trim() || `EXP-${Math.floor(1000 + Math.random() * 9000)}`,
+      },
+      ...prev,
+    ]);
     setExpTitle('');
     setExpAmount('');
     setExpRef('');
   };
 
-  const handleDeleteExpense = (id: string) => {
-    setExpenses((prev) => prev.filter((e) => e.id !== id));
+  const handleRecordSupplierPurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const prod = products.find((p) => p.id === supProductId);
+    const qty = parseInt(supQty, 10);
+    const unitCost = parseFloat(supUnitCost);
+    if (!supName.trim() || !prod || isNaN(qty) || qty <= 0 || isNaN(unitCost) || unitCost <= 0) {
+      return;
+    }
+    const totalCost = Number((qty * unitCost).toFixed(2));
+    const entry: SupplierPurchase = {
+      id: crypto.randomUUID(),
+      supplier_name: supName.trim(),
+      product_id: prod.id,
+      product_name: prod.name,
+      quantity: qty,
+      unit_cost: unitCost,
+      total_cost: totalCost,
+      date: new Date().toISOString().slice(0, 10),
+    };
+    setSupplierLogs((prev) => [entry, ...prev]);
+    setCostMap((prev) => ({ ...prev, [prod.id]: unitCost }));
+    await handleRestockProduct(prod.id, qty);
+    setExpenses((prev) => [
+      {
+        id: crypto.randomUUID(),
+        title: `Restock: ${qty}x ${prod.name} (${supName.trim()})`,
+        category: 'Stock & Supplies',
+        amount: totalCost,
+        payment_method: 'MoMo',
+        date: entry.date,
+        reference: `PO-${Math.floor(1000 + Math.random() * 9000)}`,
+      },
+      ...prev,
+    ]);
+    setSupName('');
+    setSupUnitCost('');
+    showNotice(`Restocked ${qty}x ${prod.name} & logged expense`);
+  };
+
+  const handleDebtRepayment = (debtId: string, amount: number) => {
+    setDebtors((prev) =>
+      prev.map((d) =>
+        d.id === debtId
+          ? { ...d, paid_amount: Math.min(d.total_amount, Number((d.paid_amount + amount).toFixed(2))) }
+          : d
+      )
+    );
+    showNotice(`Recorded repayment of ${formatGHS(amount)}`);
   };
 
   const handleAddStaffMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStaffName.trim() || !newStaffEmail.trim()) return;
-
     const member: StaffProfile = {
       id: crypto.randomUUID(),
       full_name: newStaffName.trim(),
       email: newStaffEmail.trim().toLowerCase(),
       role: newStaffRole,
     };
-
-    if (supabase) {
-      await supabase.from('staff_profiles').upsert(member);
-    }
-
+    if (supabase) await supabase.from('staff_profiles').upsert(member);
     setStaffRoster((prev) => [member, ...prev]);
     setNewStaffName('');
     setNewStaffEmail('');
-    setStaffBanner(`Added ${member.full_name} as ${member.role}`);
-    setTimeout(() => setStaffBanner(''), 3000);
+    showNotice(`Added ${member.full_name} as ${member.role}`);
   };
 
   const handleUpdateStaffRole = async (id: string, role: 'cashier' | 'manager') => {
-    if (supabase) {
-      await supabase.from('staff_profiles').update({ role }).eq('id', id);
-    }
+    if (supabase) await supabase.from('staff_profiles').update({ role }).eq('id', id);
     setStaffRoster((prev) => prev.map((s) => (s.id === id ? { ...s, role } : s)));
-    if (staffProfile?.id === id) {
-      setStaffProfile({ ...staffProfile, role });
-    }
+    if (staffProfile?.id === id) setStaffProfile({ ...staffProfile, role });
   };
 
   const downloadCSV = (filename: string, headers: string[], rows: (string | number)[][]) => {
@@ -682,38 +933,41 @@ export function App() {
   };
 
   const handleExportSalesCSV = () => {
-    const headers = ['Receipt', 'Date', 'Customer', 'Subtotal (GHS)', 'Discount (GHS)', 'Tax (GHS)', 'Total (GHS)', 'Method'];
-    const rows = orders.map((o) => [
-      o.receipt_number,
-      new Date(o.created_at).toLocaleString(),
-      `"${o.customer_name}"`,
-      o.subtotal.toFixed(2),
-      o.discount.toFixed(2),
-      o.tax.toFixed(2),
-      o.total.toFixed(2),
-      o.payment_method,
-    ]);
-    downloadCSV(`derra-pos-sales-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(
+      `derra-pos-sales-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Receipt', 'Date', 'Customer', 'Subtotal (GHS)', 'Discount (GHS)', 'Tax (GHS)', 'Total (GHS)', 'Method'],
+      orders.map((o) => [
+        o.receipt_number,
+        new Date(o.created_at).toLocaleString(),
+        `"${o.customer_name}"`,
+        o.subtotal.toFixed(2),
+        o.discount.toFixed(2),
+        o.tax.toFixed(2),
+        o.total.toFixed(2),
+        o.payment_method,
+      ])
+    );
   };
 
   const handleExportExpensesCSV = () => {
-    const headers = ['Reference', 'Date', 'Title', 'Category', 'Method', 'Amount (GHS)'];
-    const rows = expenses.map((ex) => [
-      ex.reference || '',
-      ex.date,
-      `"${ex.title}"`,
-      `"${ex.category}"`,
-      ex.payment_method,
-      ex.amount.toFixed(2),
-    ]);
-    downloadCSV(`derra-pos-expenses-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(
+      `derra-pos-expenses-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Reference', 'Date', 'Title', 'Category', 'Method', 'Amount (GHS)'],
+      expenses.map((ex) => [
+        ex.reference || '',
+        ex.date,
+        `"${ex.title}"`,
+        `"${ex.category}"`,
+        ex.payment_method,
+        ex.amount.toFixed(2),
+      ])
+    );
   };
 
   const filteredOrders = useMemo(() => {
     if (reportPeriod === 'all') return orders;
-    const now = Date.now();
     const days = reportPeriod === 'today' ? 1 : reportPeriod === '7d' ? 7 : 30;
-    const cutoff = now - days * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
     return orders.filter((o) => new Date(o.created_at).getTime() >= cutoff);
   }, [orders, reportPeriod]);
 
@@ -723,11 +977,22 @@ export function App() {
     const totalTax = orders.reduce((s, o) => s + Number(o.tax || 0), 0);
     const totalRevenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
     const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+
+    let estimatedCOGS = 0;
+    orders.forEach((o) => {
+      (o.items || []).forEach((it) => {
+        const p = products.find((x) => x.name === it.product_name);
+        const unitCost = p && costMap[p.id] ? costMap[p.id] : Number(it.unit_price) * 0.65;
+        estimatedCOGS += unitCost * Number(it.quantity || 0);
+      });
+    });
+
+    const grossProfit = Number((totalRevenue - estimatedCOGS).toFixed(2));
     const netPosition = Number((totalRevenue - totalExpenses).toFixed(2));
 
     const byPayment: Record<string, number> = {};
     orders.forEach((o) => {
-      const m = o.payment_method || 'Cash';
+      const m = o.payment_method === 'Card' || o.payment_method === 'Mobile Money' ? 'MoMo' : o.payment_method || 'Cash';
       byPayment[m] = (byPayment[m] || 0) + Number(o.total || 0);
     });
 
@@ -736,17 +1001,28 @@ export function App() {
       byCategory[e.category] = (byCategory[e.category] || 0) + Number(e.amount || 0);
     });
 
+    const cashSales = byPayment['Cash'] || 0;
+    const cashExpenses = expenses
+      .filter((e) => e.payment_method === 'Cash')
+      .reduce((s, e) => s + e.amount, 0);
+    const expectedDrawerCash = Number((shift.openingFloat + cashSales - cashExpenses).toFixed(2));
+
     return {
       grossSales,
       totalDiscounts,
       totalTax,
       totalRevenue,
       totalExpenses,
+      estimatedCOGS,
+      grossProfit,
       netPosition,
       byPayment,
       byCategory,
+      cashSales,
+      cashExpenses,
+      expectedDrawerCash,
     };
-  }, [orders, expenses]);
+  }, [orders, expenses, products, costMap, shift.openingFloat]);
 
   const reportMetrics = useMemo(() => {
     const revenue = filteredOrders.reduce((s, o) => s + Number(o.total || 0), 0);
@@ -764,18 +1040,11 @@ export function App() {
         itemMap[key].revenue += Number(it.line_total || it.unit_price * it.quantity || 0);
       });
     });
-
-    const topItems = Object.values(itemMap).sort((a, b) => b.revenue - a.revenue);
-    return { revenue, tax, discounts, count, avgOrder, topItems };
+    return { revenue, tax, discounts, count, avgOrder, topItems: Object.values(itemMap).sort((a, b) => b.revenue - a.revenue) };
   }, [filteredOrders]);
 
   if (authLoading) {
-    return (
-      <LoadingScreen
-        message="Loading Derra POS..."
-        subtext="Checking session & store access"
-      />
-    );
+    return <LoadingScreen message="Loading Derra POS..." subtext="Checking session & store access" />;
   }
 
   if (isSupabaseConfigured && !session) {
@@ -790,7 +1059,10 @@ export function App() {
 
   const isManager = !isSupabaseConfigured || staffProfile?.role === 'manager';
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
-  const cartTotal = cart.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+  const cartSubtotal = cart.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+  const cartEffectiveDisc = Math.min(discount, cartSubtotal);
+  const cartTax = Number(((cartSubtotal - cartEffectiveDisc) * ((storeSettings.taxRatePercent || 0) / 100)).toFixed(2));
+  const cartGrandTotal = Number(Math.max(0, cartSubtotal - cartEffectiveDisc + cartTax).toFixed(2));
 
   const activeUser: StaffProfile = staffProfile || {
     id: session?.user?.id || 'demo-manager',
@@ -801,12 +1073,15 @@ export function App() {
 
   const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
     { id: 'register', label: 'Checkout Register', icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: 'shift', label: 'Shift & Cash Drawer', icon: <Clock className="w-4 h-4" /> },
     { id: 'dashboard', label: 'Sales & Inventory', icon: <BarChart3 className="w-4 h-4" />, managerOnly: true },
+    { id: 'suppliers', label: 'Suppliers & Restocks', icon: <PackagePlus className="w-4 h-4" />, managerOnly: true },
+    { id: 'debtors', label: 'Credit Tabs & Debtors', icon: <Wallet className="w-4 h-4" /> },
     { id: 'accounting', label: 'Accounting Ledger', icon: <Calculator className="w-4 h-4" />, managerOnly: true },
     { id: 'reports', label: 'Financial Reports', icon: <FileSpreadsheet className="w-4 h-4" />, managerOnly: true },
     { id: 'loyalty', label: 'Loyalty & Receipts', icon: <Users className="w-4 h-4" /> },
-    { id: 'staff', label: 'Staff & Roles', icon: <UserCog className="w-4 h-4" />, managerOnly: true },
-    { id: 'settings', label: 'Store & Accounting Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
+    { id: 'staff', label: 'Staff & User Account', icon: <UserCog className="w-4 h-4" />, managerOnly: true },
+    { id: 'settings', label: 'Store, MoMo & Tax Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
   ];
 
   const selectTab = (tab: ExtendedTab) => {
@@ -815,8 +1090,8 @@ export function App() {
   };
 
   const openMomoPromptModal = () => {
-    setMomoPhone(momoConfig.payeeNumber || '');
-    setMomoAmount(cartTotal > 0 ? cartTotal.toFixed(2) : '');
+    setMomoPhone(checkoutPayerPhone || momoConfig.payeeNumber || '');
+    setMomoAmount(cartGrandTotal > 0 ? cartGrandTotal.toFixed(2) : '');
     setMomoRef(`MOMO-${Math.floor(1000 + Math.random() * 9000)}`);
     setMomoModalOpen(true);
   };
@@ -824,49 +1099,41 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {dataLoading && (
-        <LoadingScreen
-          message="Syncing Derra POS..."
-          subtext="Refreshing products, orders & loyalty records"
-        />
+        <LoadingScreen message="Syncing Derra POS..." subtext="Refreshing products, orders & loyalty records" />
       )}
 
-      {/* Mobile Backdrop */}
       {sidebarOpen && (
-        <div
-          onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 bg-slate-950/50 z-40 lg:hidden"
-        />
+        <div onClick={() => setSidebarOpen(false)} className="fixed inset-0 bg-slate-950/50 z-40 lg:hidden" />
       )}
 
-      {/* Comprehensive Left Sidebar */}
+      {/* Left Sidebar */}
       <aside
         className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-emerald-950 text-white flex flex-col justify-between transition-transform duration-200 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="p-4 space-y-5 overflow-y-auto">
+        <div className="p-4 space-y-4 overflow-y-auto">
           <div className="flex items-center justify-between">
             <div className="bg-white rounded-xl px-2.5 py-1.5">
               <DerraFullLogo />
             </div>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-1.5 rounded-lg text-emerald-200 hover:bg-emerald-900"
-            >
+            <button onClick={() => setSidebarOpen(false)} className="lg:hidden p-1.5 rounded-lg text-emerald-200 hover:bg-emerald-900">
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          {/* Store Identity Summary */}
-          <div className="bg-emerald-900/60 border border-emerald-800/80 rounded-xl p-3 text-xs">
+          <div className="bg-emerald-900/60 border border-emerald-800/80 rounded-xl p-3 text-xs space-y-1">
             <p className="font-bold text-white truncate">{storeSettings.businessName}</p>
             <p className="text-emerald-200/80 text-[11px] truncate">{storeSettings.location}</p>
-            <p className="text-emerald-300 text-[11px] mt-0.5">
-              Currency: GHS (₵) · {acctConfig.taxLabel}: {storeSettings.taxRatePercent || 0}%
-            </p>
+            <div className="flex items-center justify-between text-[10px] pt-1 text-emerald-300">
+              <span>{momoConfig.provider}</span>
+              <span className="flex items-center gap-1">
+                {isOnline ? <Wifi className="w-3 h-3 text-emerald-400" /> : <WifiOff className="w-3 h-3 text-amber-400" />}
+                {isOnline ? 'Online' : 'Offline'}
+              </span>
+            </div>
           </div>
 
-          {/* Primary Navigation */}
           <nav className="space-y-1">
             {navItems
               .filter((item) => !item.managerOnly || isManager)
@@ -886,11 +1153,8 @@ export function App() {
               ))}
           </nav>
 
-          {/* Quick Actions in Sidebar */}
           <div className="pt-3 border-t border-emerald-900 space-y-1.5">
-            <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-              Quick Tools
-            </p>
+            <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-emerald-400">Quick Tools</p>
             {momoConfig.enabled && (
               <button
                 onClick={openMomoPromptModal}
@@ -900,23 +1164,14 @@ export function App() {
                 <span>Send MoMo Prompt</span>
               </button>
             )}
-            {isManager && (
-              <>
-                <button
-                  onClick={handleExportSalesCSV}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
-                >
-                  <Download className="w-4 h-4 text-emerald-300" />
-                  <span>Download Sales CSV</span>
-                </button>
-                <button
-                  onClick={handleExportExpensesCSV}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
-                >
-                  <Receipt className="w-4 h-4 text-emerald-300" />
-                  <span>Download Expenses CSV</span>
-                </button>
-              </>
+            {offlineQueue.length > 0 && isOnline && (
+              <button
+                onClick={syncOfflineQueue}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500 text-amber-950 hover:bg-amber-400 transition"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Sync {offlineQueue.length} Offline Sale(s)</span>
+              </button>
             )}
             {installPrompt && (
               <button
@@ -930,8 +1185,7 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom Profile & Status */}
-        <div className="p-4 border-t border-emerald-900 space-y-2.5">
+        <div className="p-4 border-t border-emerald-900 space-y-2">
           <div className="flex items-center justify-between bg-emerald-900/60 px-3 py-2 rounded-xl">
             <div className="min-w-0">
               <p className="text-xs font-bold text-white truncate">{activeUser.full_name}</p>
@@ -940,74 +1194,429 @@ export function App() {
               </p>
             </div>
             {isSupabaseConfigured && session && (
-              <button
-                onClick={handleSignOut}
-                title="Sign Out"
-                className="p-2 rounded-lg text-emerald-200 hover:bg-red-500/20 hover:text-red-200 transition"
-              >
+              <button onClick={handleSignOut} title="Sign Out" className="p-2 rounded-lg text-emerald-200 hover:bg-red-500/20 hover:text-red-200">
                 <LogOut className="w-4 h-4" />
               </button>
             )}
           </div>
-
-          <div className="flex items-center justify-between text-[11px] px-1 text-emerald-200">
-            <span className="flex items-center gap-1.5">
-              {isSupabaseConfigured ? (
-                <>
-                  <Database className="w-3.5 h-3.5 text-emerald-400" /> Supabase Live
-                </>
-              ) : (
-                <>
-                  <CloudOff className="w-3.5 h-3.5 text-amber-400" /> Demo Mode
-                </>
-              )}
-            </span>
+          <div className="text-[11px] px-1 text-emerald-200 flex items-center gap-1.5">
+            {isSupabaseConfigured ? (
+              <>
+                <Database className="w-3.5 h-3.5 text-emerald-400" /> Supabase Live
+              </>
+            ) : (
+              <>
+                <CloudOff className="w-3.5 h-3.5 text-amber-400" /> Demo Mode
+              </>
+            )}
           </div>
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 pb-16 lg:pb-0">
-        {/* Mobile Top Header */}
         <header className="lg:hidden bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between sticky top-0 z-30">
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-lg text-slate-700 hover:bg-slate-100"
-            aria-label="Open menu"
-          >
+          <button onClick={() => setSidebarOpen(true)} className="p-2 rounded-lg text-slate-700 hover:bg-slate-100" aria-label="Open menu">
             <Menu className="w-5 h-5" />
           </button>
           <span className="font-bold text-sm text-emerald-950">{storeSettings.businessName}</span>
           {activeTab === 'register' && cartCount > 0 ? (
-            <a
-              href="#mobile-cart-section"
-              className="px-2.5 py-1 rounded-full bg-emerald-900 text-white text-xs font-bold flex items-center gap-1"
-            >
-              <ShoppingBag className="w-3.5 h-3.5" /> {cartCount} · {formatGHS(cartTotal)}
-            </a>
-          ) : (
-            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-              {activeUser.role}
+            <span className="px-2.5 py-1 rounded-full bg-emerald-900 text-white text-xs font-bold flex items-center gap-1">
+              <ShoppingBag className="w-3.5 h-3.5" /> {cartCount} · {formatGHS(cartGrandTotal)}
             </span>
+          ) : (
+            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">{activeUser.role}</span>
           )}
         </header>
 
+        {savedBanner && (
+          <div className="mx-3 sm:mx-6 mt-3 px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold flex items-center gap-2 shadow-sm">
+            <CheckCircle2 className="w-4 h-4 text-emerald-300" /> {savedBanner}
+          </div>
+        )}
+
         <main className="flex-1 max-w-[1400px] w-full mx-auto p-3 sm:p-6">
           {activeTab === 'register' && (
-            <CheckoutScreen
-              products={products}
-              customers={customers}
-              cart={cart}
-              selectedCustomerId={selectedCustomerId}
-              discount={discount}
-              storeSettings={storeSettings}
-              onSelectCustomer={setSelectedCustomerId}
-              onSetDiscount={setDiscount}
-              onAddToCart={handleAddToCart}
-              onUpdateQty={handleUpdateQty}
-              onClearCart={() => setCart([])}
-              onCompleteSale={handleCompleteSale}
-            />
+            <div className="space-y-4">
+              {/* Top Quick-Scan & Hold Cart Toolbar */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3">
+                <form onSubmit={handleBarcodeSubmit} className="flex items-center gap-2 flex-1 min-w-[220px]">
+                  <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <input
+                    type="text"
+                    placeholder="Scan barcode or type SKU + Enter..."
+                    value={barcodeInput}
+                    onChange={(e) => setBarcodeInput(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleParkCart}
+                    disabled={cart.length === 0}
+                    className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" /> Hold Cart
+                  </button>
+                  {parkedCarts.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleResumeCart(p)}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <PlayCircle className="w-3.5 h-3.5" /> Resume {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Express Payment Bar: MoMo (replaces Card) & Cash with PAID ✓ */}
+              <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Express Checkout — MoMo &amp; Cash</h2>
+                    <p className="text-[11px] text-slate-500">
+                      Cart Total: <strong className="text-emerald-800">{formatGHS(cartGrandTotal)}</strong> ({cartCount} items)
+                      · Card replaced by <strong>{momoConfig.provider}</strong>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="tel"
+                      placeholder="Payer MoMo No. (optional)"
+                      value={checkoutPayerPhone}
+                      onChange={(e) => setCheckoutPayerPhone(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-44"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Cash tendered (₵)"
+                      value={cashTendered}
+                      onChange={(e) => setCashTendered(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-36"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={cart.length === 0 || momoSending}
+                    onClick={() => handleCompleteSale('MoMo')}
+                    className="py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    Pay with MoMo ({momoConfig.provider})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cart.length === 0}
+                    onClick={() => handleCompleteSale('Cash')}
+                    className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    <Banknote className="w-4 h-4" />
+                    Pay with Cash (PAID ✓)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cart.length === 0}
+                    onClick={() => handleCompleteSale('Credit Tab')}
+                    className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    Put on Credit Tab
+                  </button>
+                </div>
+              </div>
+
+              <CheckoutScreen
+                products={products}
+                customers={customers}
+                cart={cart}
+                selectedCustomerId={selectedCustomerId}
+                discount={discount}
+                storeSettings={storeSettings}
+                onSelectCustomer={setSelectedCustomerId}
+                onSetDiscount={setDiscount}
+                onAddToCart={handleAddToCart}
+                onUpdateQty={handleUpdateQty}
+                onClearCart={() => setCart([])}
+                onCompleteSale={(m) => handleCompleteSale(m === 'Card' ? 'MoMo' : m)}
+              />
+            </div>
+          )}
+
+          {activeTab === 'shift' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Shift &amp; Cash Drawer (Z-Report)</h1>
+                  <p className="text-xs text-slate-500">
+                    Reconcile physical cash against float, Cash sales, and Cash expenses
+                  </p>
+                </div>
+                <button
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Z-Report
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Opening Cash Float</p>
+                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(shift.openingFloat)}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Cash Sales Collected</p>
+                  <p className="text-xl font-bold text-emerald-700 mt-1">{formatGHS(accountingSummary.cashSales)}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Cash Expenses Paid</p>
+                  <p className="text-xl font-bold text-amber-700 mt-1">-{formatGHS(accountingSummary.cashExpenses)}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Expected Cash in Drawer</p>
+                  <p className="text-xl font-bold text-emerald-900 mt-1">
+                    {formatGHS(accountingSummary.expectedDrawerCash)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">Open New Shift</h2>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={floatInput}
+                      onChange={(e) => setFloatInput(e.target.value)}
+                      placeholder="Starting float (₵)"
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <button
+                      onClick={() => {
+                        setShift({
+                          isOpen: true,
+                          openedAt: new Date().toISOString(),
+                          openedBy: activeUser.full_name,
+                          openingFloat: Math.max(0, parseFloat(floatInput) || 0),
+                          closedAt: null,
+                          countedCash: null,
+                        });
+                        showNotice('Shift opened with float');
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+                    >
+                      Open Shift
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">Close Shift &amp; Count Drawer</h2>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={countedCashInput}
+                      onChange={(e) => setCountedCashInput(e.target.value)}
+                      placeholder="Physical counted cash (₵)"
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <button
+                      onClick={() => {
+                        const c = parseFloat(countedCashInput);
+                        if (isNaN(c)) return;
+                        setShift({ ...shift, isOpen: false, closedAt: new Date().toISOString(), countedCash: c });
+                        showNotice('Shift closed — Z-Report updated');
+                      }}
+                      className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                    >
+                      Close Shift
+                    </button>
+                  </div>
+                  {shift.countedCash !== null && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex justify-between">
+                      <span>Variance (Counted − Expected)</span>
+                      <strong
+                        className={
+                          shift.countedCash - accountingSummary.expectedDrawerCash >= 0
+                            ? 'text-emerald-700'
+                            : 'text-red-600'
+                        }
+                      >
+                        {formatGHS(shift.countedCash - accountingSummary.expectedDrawerCash)}
+                      </strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'suppliers' && isManager && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">Suppliers &amp; Purchase Orders</h1>
+                <p className="text-xs text-slate-500">
+                  Log incoming stock with unit cost to automatically update inventory, margins, and expenses
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <form onSubmit={handleRecordSupplierPurchase} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <input
+                    type="text"
+                    placeholder="Supplier name"
+                    value={supName}
+                    onChange={(e) => setSupName(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    required
+                  />
+                  <select
+                    value={supProductId}
+                    onChange={(e) => setSupProductId(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    required
+                  >
+                    <option value="">Select product...</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (Stock: {p.stock})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Qty"
+                    value={supQty}
+                    onChange={(e) => setSupQty(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    required
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Unit Cost (₵)"
+                    value={supUnitCost}
+                    onChange={(e) => setSupUnitCost(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <PackagePlus className="w-3.5 h-3.5" /> Record Restock
+                  </button>
+                </form>
+
+                <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                        <th className="py-2.5 px-3 font-semibold">Date</th>
+                        <th className="py-2.5 px-3 font-semibold">Supplier</th>
+                        <th className="py-2.5 px-3 font-semibold">Product</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Qty</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Unit Cost</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Total Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {supplierLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-slate-400">
+                            No supplier restocks recorded yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        supplierLogs.map((s) => (
+                          <tr key={s.id}>
+                            <td className="py-2.5 px-3 text-slate-600">{s.date}</td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">{s.supplier_name}</td>
+                            <td className="py-2.5 px-3 text-slate-700">{s.product_name}</td>
+                            <td className="py-2.5 px-3 text-right">{s.quantity}</td>
+                            <td className="py-2.5 px-3 text-right">{formatGHS(s.unit_cost)}</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-emerald-800">
+                              {formatGHS(s.total_cost)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'debtors' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">Credit Sales &amp; Debtors Ledger</h1>
+                <p className="text-xs text-slate-500">Track customer credit tabs and log partial or full repayments</p>
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                      <th className="py-2.5 px-3 font-semibold">Receipt</th>
+                      <th className="py-2.5 px-3 font-semibold">Customer</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Total Tab</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Paid</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Balance Due</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {debtors.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-400">
+                          No open credit tabs.
+                        </td>
+                      </tr>
+                    ) : (
+                      debtors.map((d) => {
+                        const bal = Math.max(0, Number((d.total_amount - d.paid_amount).toFixed(2)));
+                        return (
+                          <tr key={d.id}>
+                            <td className="py-2.5 px-3 font-mono text-slate-600">{d.receipt_number}</td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">{d.customer_name}</td>
+                            <td className="py-2.5 px-3 text-right">{formatGHS(d.total_amount)}</td>
+                            <td className="py-2.5 px-3 text-right text-emerald-700">{formatGHS(d.paid_amount)}</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-red-600">{formatGHS(bal)}</td>
+                            <td className="py-2.5 px-3 text-right">
+                              {bal > 0 ? (
+                                <button
+                                  onClick={() => handleDebtRepayment(d.id, bal)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold"
+                                >
+                                  Mark Paid
+                                </button>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                  SETTLED ✓
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
 
           {activeTab === 'dashboard' && isManager && (
@@ -1028,134 +1637,84 @@ export function App() {
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">Accounting Ledger</h1>
                   <p className="text-xs text-slate-500">
-                    Track gross sales, discounts, {acctConfig.taxLabel}, MoMo/payment channels, and operating expenses
+                    Revenue, estimated COGS, Gross Profit, {acctConfig.taxLabel}, MoMo/Cash channels, and expenses
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleExportSalesCSV}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
-                  >
+                  <button onClick={handleExportSalesCSV} className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                     <Download className="w-3.5 h-3.5" /> Sales CSV
                   </button>
-                  <button
-                    onClick={handleExportExpensesCSV}
-                    className="px-3 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center gap-1.5"
-                  >
+                  <button onClick={handleExportExpensesCSV} className="px-3 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold flex items-center gap-1.5">
                     <Download className="w-3.5 h-3.5" /> Expenses CSV
                   </button>
                 </div>
               </div>
 
-              {/* Financial KPI Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>Total Collected Revenue</span>
+                    <span>Total Revenue</span>
                     <TrendingUp className="w-4 h-4 text-emerald-600" />
                   </div>
-                  <p className="text-xl font-bold text-slate-900 mt-1.5">
-                    {formatGHS(accountingSummary.totalRevenue)}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Gross: {formatGHS(accountingSummary.grossSales)} · Disc: -{formatGHS(accountingSummary.totalDiscounts)}
-                  </p>
+                  <p className="text-xl font-bold text-slate-900 mt-1.5">{formatGHS(accountingSummary.totalRevenue)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Disc: -{formatGHS(accountingSummary.totalDiscounts)}</p>
                 </div>
-
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>{acctConfig.taxLabel} Collected</span>
-                    <Receipt className="w-4 h-4 text-blue-600" />
+                    <span>Est. Gross Profit</span>
+                    <Calculator className="w-4 h-4 text-emerald-700" />
                   </div>
-                  <p className="text-xl font-bold text-slate-900 mt-1.5">
-                    {formatGHS(accountingSummary.totalTax)}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Effective Rate: {storeSettings.taxRatePercent || 0}%
-                  </p>
+                  <p className="text-xl font-bold text-emerald-700 mt-1.5">{formatGHS(accountingSummary.grossProfit)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">COGS: {formatGHS(accountingSummary.estimatedCOGS)}</p>
                 </div>
-
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
                     <span>Operating Expenses</span>
                     <Wallet className="w-4 h-4 text-amber-600" />
                   </div>
-                  <p className="text-xl font-bold text-slate-900 mt-1.5">
-                    {formatGHS(accountingSummary.totalExpenses)}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {expenses.length} recorded expense entries
-                  </p>
+                  <p className="text-xl font-bold text-slate-900 mt-1.5">{formatGHS(accountingSummary.totalExpenses)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">{expenses.length} recorded entries</p>
                 </div>
-
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
                     <span>Net Cash Position</span>
-                    <Calculator className="w-4 h-4 text-emerald-700" />
+                    <Receipt className="w-4 h-4 text-blue-600" />
                   </div>
-                  <p
-                    className={`text-xl font-bold mt-1.5 ${
-                      accountingSummary.netPosition >= 0 ? 'text-emerald-700' : 'text-red-600'
-                    }`}
-                  >
+                  <p className={`text-xl font-bold mt-1.5 ${accountingSummary.netPosition >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
                     {formatGHS(accountingSummary.netPosition)}
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Revenue minus recorded expenses
-                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">{acctConfig.taxLabel}: {formatGHS(accountingSummary.totalTax)}</p>
                 </div>
               </div>
 
-              {/* Channel Breakdown + Record Expense */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                   <h2 className="text-sm font-bold text-slate-900">Receipts by Payment Method</h2>
-                  <div className="space-y-2.5">
-                    {Object.keys(accountingSummary.byPayment).length === 0 ? (
-                      <p className="text-xs text-slate-400">No sales recorded yet.</p>
-                    ) : (
-                      Object.entries(accountingSummary.byPayment).map(([method, amt]) => (
-                        <div
-                          key={method}
-                          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                        >
-                          <span className="font-semibold text-slate-700">{method}</span>
-                          <span className="font-bold text-emerald-800">{formatGHS(amt)}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-2">
-                    <h3 className="text-xs font-bold text-slate-700">Expenses by Category</h3>
-                    {Object.entries(accountingSummary.byCategory).map(([cat, amt]) => (
-                      <div key={cat} className="flex items-center justify-between text-xs py-1">
-                        <span className="text-slate-600">{cat}</span>
-                        <span className="font-semibold text-slate-900">{formatGHS(amt)}</span>
+                  <div className="space-y-2">
+                    {Object.entries(accountingSummary.byPayment).map(([method, amt]) => (
+                      <div key={method} className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
+                        <span className="font-semibold text-slate-700">{method}</span>
+                        <span className="font-bold text-emerald-800">{formatGHS(amt)}</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">Record Expense Entry</h2>
-                    <p className="text-xs text-slate-500">Log shop bills, stock purchases, or staff costs</p>
-                  </div>
-
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">Record Expense Entry</h2>
                   <form onSubmit={handleAddExpense} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
                     <input
                       type="text"
-                      placeholder="Expense description"
+                      placeholder="Description"
                       value={expTitle}
                       onChange={(e) => setExpTitle(e.target.value)}
-                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-xs"
                       required
                     />
                     <select
                       value={expCategory}
                       onChange={(e) => setExpCategory(e.target.value as ExpenseEntry['category'])}
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       <option value="Rent & Utilities">Rent &amp; Utilities</option>
                       <option value="Stock & Supplies">Stock &amp; Supplies</option>
@@ -1171,97 +1730,47 @@ export function App() {
                       placeholder="Amount (₵)"
                       value={expAmount}
                       onChange={(e) => setExpAmount(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
                       required
                     />
                     <select
                       value={expMethod}
                       onChange={(e) => setExpMethod(e.target.value as ExtendedPaymentMethod)}
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       <option value="MoMo">MoMo</option>
                       <option value="Cash">Cash</option>
-                      <option value="Mobile Money">Mobile Money</option>
-                      <option value="Card">Card</option>
                     </select>
-                    <button
-                      type="submit"
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1 transition"
-                    >
+                    <button type="submit" className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1">
                       <Plus className="w-3.5 h-3.5" /> Add
                     </button>
                   </form>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                        Expense Date
-                      </label>
-                      <input
-                        type="date"
-                        value={expDate}
-                        onChange={(e) => setExpDate(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                        Voucher / Reference (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. VCH-204"
-                        value={expRef}
-                        onChange={(e) => setExpRef(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Expense Table */}
                   <div className="overflow-x-auto border border-slate-100 rounded-xl">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
-                          <th className="py-2.5 px-3 font-semibold">Ref</th>
                           <th className="py-2.5 px-3 font-semibold">Date</th>
                           <th className="py-2.5 px-3 font-semibold">Description</th>
-                          <th className="py-2.5 px-3 font-semibold">Category</th>
                           <th className="py-2.5 px-3 font-semibold">Method</th>
                           <th className="py-2.5 px-3 font-semibold text-right">Amount</th>
                           <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {expenses.length === 0 ? (
-                          <tr>
-                            <td colSpan={7} className="py-6 text-center text-slate-400">
-                              No expenses recorded yet.
+                        {expenses.map((ex) => (
+                          <tr key={ex.id}>
+                            <td className="py-2.5 px-3 text-slate-600">{ex.date}</td>
+                            <td className="py-2.5 px-3 font-medium text-slate-900">{ex.title}</td>
+                            <td className="py-2.5 px-3 text-slate-600">{ex.payment_method}</td>
+                            <td className="py-2.5 px-3 font-bold text-right">{formatGHS(ex.amount)}</td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button onClick={() => setExpenses((p) => p.filter((x) => x.id !== ex.id))} className="p-1 text-slate-400 hover:text-red-600">
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </td>
                           </tr>
-                        ) : (
-                          expenses.map((ex) => (
-                            <tr key={ex.id} className="hover:bg-slate-50/70">
-                              <td className="py-2.5 px-3 font-mono text-slate-500">{ex.reference}</td>
-                              <td className="py-2.5 px-3 text-slate-600">{ex.date}</td>
-                              <td className="py-2.5 px-3 font-medium text-slate-900">{ex.title}</td>
-                              <td className="py-2.5 px-3 text-slate-600">{ex.category}</td>
-                              <td className="py-2.5 px-3 text-slate-600">{ex.payment_method}</td>
-                              <td className="py-2.5 px-3 font-bold text-right text-slate-900">
-                                {formatGHS(ex.amount)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right">
-                                <button
-                                  onClick={() => handleDeleteExpense(ex.id)}
-                                  title="Delete expense"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))
-                        )}
+                        ))}
                       </tbody>
                     </table>
                   </div>
@@ -1273,97 +1782,40 @@ export function App() {
           {activeTab === 'reports' && isManager && (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Financial &amp; Tax Reports</h1>
-                  <p className="text-xs text-slate-500">
-                    Period performance, {acctConfig.taxLabel} breakdown, and product sales velocity
-                  </p>
-                </div>
-
+                <h1 className="text-xl font-bold text-slate-900">Financial &amp; Tax Reports</h1>
                 <div className="flex flex-wrap items-center gap-2">
                   {(['all', 'today', '7d', '30d'] as ReportPeriod[]).map((p) => (
                     <button
                       key={p}
                       onClick={() => setReportPeriod(p)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                        reportPeriod === p
-                          ? 'bg-emerald-900 text-white'
-                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                        reportPeriod === p ? 'bg-emerald-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
                       }`}
                     >
-                      {p === 'all'
-                        ? 'All Time'
-                        : p === 'today'
-                        ? 'Today'
-                        : p === '7d'
-                        ? 'Last 7 Days'
-                        : 'Last 30 Days'}
+                      {p === 'all' ? 'All Time' : p === 'today' ? 'Today' : p === '7d' ? 'Last 7 Days' : 'Last 30 Days'}
                     </button>
                   ))}
-                  <button
-                    onClick={handleExportSalesCSV}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Export Report CSV
+                  <button onClick={handleExportSalesCSV} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5">
+                    <Download className="w-3.5 h-3.5" /> Export CSV
                   </button>
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500 font-medium">Period Revenue</p>
-                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.revenue)}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">{reportMetrics.count} completed orders</p>
+                  <p className="text-xs text-slate-500">Revenue</p>
+                  <p className="text-xl font-bold mt-1">{formatGHS(reportMetrics.revenue)}</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500 font-medium">Average Basket Size</p>
-                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.avgOrder)}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Per receipt transaction</p>
+                  <p className="text-xs text-slate-500">Avg Basket</p>
+                  <p className="text-xl font-bold mt-1">{formatGHS(reportMetrics.avgOrder)}</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500 font-medium">{acctConfig.taxLabel} Summary</p>
-                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.tax)}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">At {storeSettings.taxRatePercent || 0}% rate</p>
+                  <p className="text-xs text-slate-500">{acctConfig.taxLabel}</p>
+                  <p className="text-xl font-bold mt-1">{formatGHS(reportMetrics.tax)}</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">
-                  <p className="text-xs text-slate-500 font-medium">Discounts Granted</p>
+                  <p className="text-xs text-slate-500">Discounts</p>
                   <p className="text-xl font-bold text-amber-700 mt-1">{formatGHS(reportMetrics.discounts)}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Promotional &amp; cart discounts</p>
-                </div>
-              </div>
-
-              {/* Top Performing Products Table */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <h2 className="text-sm font-bold text-slate-900">Product Sales Performance</h2>
-                <div className="overflow-x-auto border border-slate-100 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
-                        <th className="py-2.5 px-4 font-semibold">Item / Product</th>
-                        <th className="py-2.5 px-4 font-semibold text-right">Units Sold</th>
-                        <th className="py-2.5 px-4 font-semibold text-right">Revenue Generated</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {reportMetrics.topItems.length === 0 ? (
-                        <tr>
-                          <td colSpan={3} className="py-6 text-center text-slate-400">
-                            No item sales found for this period.
-                          </td>
-                        </tr>
-                      ) : (
-                        reportMetrics.topItems.map((it) => (
-                          <tr key={it.name} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-4 font-medium text-slate-900">{it.name}</td>
-                            <td className="py-2.5 px-4 text-right text-slate-700">{it.qty}</td>
-                            <td className="py-2.5 px-4 text-right font-bold text-emerald-800">
-                              {formatGHS(it.revenue)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
                 </div>
               </div>
             </div>
@@ -1389,7 +1841,6 @@ export function App() {
                 onTriggerInstall={handleInstallApp}
               />
 
-              {/* Active User Account Card */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -1406,83 +1857,38 @@ export function App() {
                       {activeUser.role}
                     </span>
                     {isSupabaseConfigured && session && (
-                      <button
-                        onClick={handleSignOut}
-                        className="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold flex items-center gap-1.5"
-                      >
+                      <button onClick={handleSignOut} className="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 text-xs font-semibold flex items-center gap-1.5">
                         <LogOut className="w-3.5 h-3.5" /> Sign Out
                       </button>
                     )}
                   </div>
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="text-slate-500 flex items-center gap-1">
-                      <KeyRound className="w-3.5 h-3.5" /> Account ID
-                    </span>
+                    <span className="text-slate-500 flex items-center gap-1"><KeyRound className="w-3.5 h-3.5" /> Account ID</span>
                     <p className="font-mono text-slate-800 mt-1 truncate">{activeUser.id}</p>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="text-slate-500">Connection Mode</span>
-                    <p className="font-semibold text-slate-800 mt-1">
-                      {isSupabaseConfigured ? 'Supabase Authenticated' : 'Local Demo Workspace'}
-                    </p>
+                    <span className="text-slate-500">Mode</span>
+                    <p className="font-semibold text-slate-800 mt-1">{isSupabaseConfigured ? 'Supabase Auth' : 'Local Demo'}</p>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="text-slate-500">MoMo Payee Number</span>
-                    <p className="font-semibold text-slate-800 mt-1">
-                      {momoConfig.payeeNumber || 'Not configured'}
-                    </p>
+                    <span className="text-slate-500">Payee MoMo No.</span>
+                    <p className="font-semibold text-slate-800 mt-1">{momoConfig.payeeNumber || 'Not set'}</p>
                   </div>
                 </div>
               </div>
 
-              {/* Add & Manage Staff Accounts */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">Staff Accounts &amp; Permissions</h2>
-                    <p className="text-xs text-slate-500">
-                      Add team members and switch between Cashier and Manager access
-                    </p>
-                  </div>
-                  {staffBanner && (
-                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
-                      {staffBanner}
-                    </span>
-                  )}
-                </div>
-
+                <h2 className="text-sm font-bold text-slate-900">Staff Accounts &amp; Roles</h2>
                 <form onSubmit={handleAddStaffMember} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <input
-                    type="text"
-                    placeholder="Full name"
-                    value={newStaffName}
-                    onChange={(e) => setNewStaffName(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    required
-                  />
-                  <input
-                    type="email"
-                    placeholder="staff@derra.com"
-                    value={newStaffEmail}
-                    onChange={(e) => setNewStaffEmail(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    required
-                  />
-                  <select
-                    value={newStaffRole}
-                    onChange={(e) => setNewStaffRole(e.target.value as 'cashier' | 'manager')}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                  >
+                  <input type="text" placeholder="Full name" value={newStaffName} onChange={(e) => setNewStaffName(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" required />
+                  <input type="email" placeholder="staff@derra.com" value={newStaffEmail} onChange={(e) => setNewStaffEmail(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" required />
+                  <select value={newStaffRole} onChange={(e) => setNewStaffRole(e.target.value as 'cashier' | 'manager')} className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
                     <option value="cashier">Cashier</option>
                     <option value="manager">Manager</option>
                   </select>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold flex items-center justify-center gap-1.5">
                     <UserPlus className="w-3.5 h-3.5" /> Add Staff
                   </button>
                 </form>
@@ -1497,22 +1903,15 @@ export function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {staffRoster.map((member) => (
-                        <tr key={member.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
-                            {member.full_name}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600">{member.email}</td>
+                      {staffRoster.map((m) => (
+                        <tr key={m.id}>
+                          <td className="py-2.5 px-4 font-semibold text-slate-900">{m.full_name}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{m.email}</td>
                           <td className="py-2.5 px-4">
                             <select
-                              value={member.role}
-                              onChange={(e) =>
-                                handleUpdateStaffRole(
-                                  member.id,
-                                  e.target.value as 'cashier' | 'manager'
-                                )
-                              }
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                              value={m.role}
+                              onChange={(e) => handleUpdateStaffRole(m.id, e.target.value as 'cashier' | 'manager')}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
                             >
                               <option value="cashier">Cashier</option>
                               <option value="manager">Manager</option>
@@ -1538,39 +1937,30 @@ export function App() {
                 onTriggerInstall={handleInstallApp}
               />
 
-              {/* MoMo Payment & Payee Prompt Settings */}
+              {/* Dual Payee & Payer MoMo Confirmation Settings */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      MoMo Payment &amp; Payee Prompt Settings
-                    </h2>
+                    <h2 className="text-sm font-bold text-slate-900">MoMo Payment &amp; Dual Confirmation Settings</h2>
                     <p className="text-xs text-slate-500">
-                      Configure the payee/merchant number and webhook used to dispatch MoMo payment prompts
+                      Ensure both the <strong>payee (merchant)</strong> and <strong>payer (customer)</strong> receive confirmation
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={openMomoPromptModal}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100 flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold flex items-center gap-1.5"
                   >
-                    <Send className="w-3.5 h-3.5" /> Test Prompt
+                    <Send className="w-3.5 h-3.5" /> Test MoMo Prompt
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      MoMo Provider
-                    </label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Provider</label>
                     <select
                       value={momoConfig.provider}
-                      onChange={(e) =>
-                        setMomoConfig({
-                          ...momoConfig,
-                          provider: e.target.value as MomoPromptConfig['provider'],
-                        })
-                      }
+                      onChange={(e) => setMomoConfig({ ...momoConfig, provider: e.target.value as MomoPromptConfig['provider'] })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       <option value="MTN MoMo">MTN MoMo</option>
@@ -1578,209 +1968,80 @@ export function App() {
                       <option value="AT Money">AT Money</option>
                     </select>
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Payee / Customer Prompt Number
-                    </label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Payee Number (Merchant)</label>
                     <input
                       type="tel"
-                      placeholder="e.g. 024XXXXXXX"
+                      placeholder="055XXXXXXX"
                       value={momoConfig.payeeNumber}
-                      onChange={(e) =>
-                        setMomoConfig({ ...momoConfig, payeeNumber: e.target.value })
-                      }
+                      onChange={(e) => setMomoConfig({ ...momoConfig, payeeNumber: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Merchant Code / Till ID
-                    </label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Merchant Code / Till</label>
                     <input
                       type="text"
-                      placeholder="e.g. 123456"
+                      placeholder="123456"
                       value={momoConfig.merchantCode}
-                      onChange={(e) =>
-                        setMomoConfig({ ...momoConfig, merchantCode: e.target.value })
-                      }
+                      onChange={(e) => setMomoConfig({ ...momoConfig, merchantCode: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Payer Confirmation Channel</label>
+                    <select
+                      value={momoConfig.payerConfirmChannel}
+                      onChange={(e) =>
+                        setMomoConfig({
+                          ...momoConfig,
+                          payerConfirmChannel: e.target.value as MomoPromptConfig['payerConfirmChannel'],
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      <option value="WhatsApp Receipt">WhatsApp Receipt</option>
+                      <option value="SMS Receipt">SMS Receipt</option>
+                      <option value="USSD / Wallet Push">USSD / Wallet Push</option>
+                    </select>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Payment Prompt API / Edge Webhook URL
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Prompt Webhook URL</label>
                   <input
                     type="url"
                     placeholder="https://your-project.supabase.co/functions/v1/momo-prompt"
                     value={momoConfig.webhookUrl}
-                    onChange={(e) =>
-                      setMomoConfig({ ...momoConfig, webhookUrl: e.target.value })
-                    }
+                    onChange={(e) => setMomoConfig({ ...momoConfig, webhookUrl: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                   />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex flex-wrap items-center gap-5">
-                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={momoConfig.enabled}
-                        onChange={(e) =>
-                          setMomoConfig({ ...momoConfig, enabled: e.target.checked })
-                        }
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                      />
-                      Enable MoMo payment mode
+                  <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-700">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={momoConfig.payeeConfirmEnabled} onChange={(e) => setMomoConfig({ ...momoConfig, payeeConfirmEnabled: e.target.checked })} />
+                      Notify Payee on success
                     </label>
-
-                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={momoConfig.autoPromptOnMomo}
-                        onChange={(e) =>
-                          setMomoConfig({ ...momoConfig, autoPromptOnMomo: e.target.checked })
-                        }
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                      />
-                      Auto-send payment prompt on MoMo checkout
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={momoConfig.payerConfirmEnabled} onChange={(e) => setMomoConfig({ ...momoConfig, payerConfirmEnabled: e.target.checked })} />
+                      Confirm Payer on success
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={momoConfig.autoPromptOnMomo} onChange={(e) => setMomoConfig({ ...momoConfig, autoPromptOnMomo: e.target.checked })} />
+                      Auto-prompt on MoMo checkout
                     </label>
                   </div>
-
                   <button
                     type="button"
                     onClick={() => {
-                      localStorage.setItem(MOMO_SETTINGS_KEY, JSON.stringify(momoConfig));
-                      setAcctSavedBanner('MoMo settings saved');
-                      setTimeout(() => setAcctSavedBanner(''), 2500);
+                      saveJSON(KEYS.momoCfg, momoConfig);
+                      showNotice('MoMo dual confirmation settings saved');
                     }}
-                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold transition"
+                    className="px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold"
                   >
                     Save MoMo Settings
-                  </button>
-                </div>
-              </div>
-
-              {/* Additional Accounting & Receipt Preferences */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Accounting &amp; Receipt Preferences
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Configure tax labels, fiscal calendar start, stock alerts, and receipt notes
-                    </p>
-                  </div>
-                  {acctSavedBanner && (
-                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
-                      {acctSavedBanner}
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Tax / Levy Label
-                    </label>
-                    <input
-                      type="text"
-                      value={acctConfig.taxLabel}
-                      onChange={(e) => setAcctConfig({ ...acctConfig, taxLabel: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Fiscal Year Start Month
-                    </label>
-                    <select
-                      value={acctConfig.fiscalStartMonth}
-                      onChange={(e) =>
-                        setAcctConfig({ ...acctConfig, fiscalStartMonth: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                    >
-                      {[
-                        'January',
-                        'February',
-                        'March',
-                        'April',
-                        'May',
-                        'June',
-                        'July',
-                        'August',
-                        'September',
-                        'October',
-                        'November',
-                        'December',
-                      ].map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Low Stock Alert Threshold
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={acctConfig.lowStockThreshold}
-                      onChange={(e) =>
-                        setAcctConfig({
-                          ...acctConfig,
-                          lowStockThreshold: Math.max(0, Number(e.target.value || 0)),
-                        })
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Receipt Footer Message
-                  </label>
-                  <input
-                    type="text"
-                    value={acctConfig.receiptFooter}
-                    onChange={(e) => setAcctConfig({ ...acctConfig, receiptFooter: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={acctConfig.autoPrintReceipt}
-                      onChange={(e) =>
-                        setAcctConfig({ ...acctConfig, autoPrintReceipt: e.target.checked })
-                      }
-                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    Prompt receipt summary after completing sale
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.setItem(ACCT_SETTINGS_KEY, JSON.stringify(acctConfig));
-                      setAcctSavedBanner('Saved');
-                      setTimeout(() => setAcctSavedBanner(''), 2500);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold transition"
-                  >
-                    Save Accounting Preferences
                   </button>
                 </div>
               </div>
@@ -1788,56 +2049,95 @@ export function App() {
           )}
         </main>
 
-        {/* Mobile Bottom Navigation Bar */}
+        {/* Mobile Bottom Navigation */}
         <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex items-center justify-around py-1.5 z-30">
-          <button
-            onClick={() => selectTab('register')}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-              activeTab === 'register' ? 'text-emerald-900' : 'text-slate-500'
-            }`}
-          >
+          <button onClick={() => selectTab('register')} className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${activeTab === 'register' ? 'text-emerald-900' : 'text-slate-500'}`}>
             <LayoutGrid className="w-4 h-4" /> Register
           </button>
-          {isManager && (
-            <button
-              onClick={() => selectTab('dashboard')}
-              className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-                activeTab === 'dashboard' ? 'text-emerald-900' : 'text-slate-500'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" /> Inventory
-            </button>
-          )}
-          <button
-            onClick={() => selectTab('loyalty')}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${
-              activeTab === 'loyalty' ? 'text-emerald-900' : 'text-slate-500'
-            }`}
-          >
+          <button onClick={() => selectTab('shift')} className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${activeTab === 'shift' ? 'text-emerald-900' : 'text-slate-500'}`}>
+            <Clock className="w-4 h-4" /> Shift
+          </button>
+          <button onClick={() => selectTab('loyalty')} className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 ${activeTab === 'loyalty' ? 'text-emerald-900' : 'text-slate-500'}`}>
             <Users className="w-4 h-4" /> Receipts
           </button>
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 text-slate-500"
-          >
+          <button onClick={() => setSidebarOpen(true)} className="flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 text-slate-500">
             <Menu className="w-4 h-4" /> More
           </button>
         </nav>
       </div>
 
-      {/* Send MoMo Payment Prompt Modal */}
+      {/* PAID ✓ Confirmation Sticker Modal (Cash / MoMo / Credit) */}
+      {paidModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-sm p-6 text-center space-y-4 shadow-2xl">
+            <div className="mx-auto w-20 h-20 rounded-full bg-emerald-100 border-4 border-emerald-500 flex flex-col items-center justify-center text-emerald-700">
+              <CheckCircle2 className="w-10 h-10" />
+            </div>
+
+            <div>
+              <span className="inline-block px-4 py-1 rounded-full bg-emerald-600 text-white font-black text-sm tracking-widest uppercase">
+                {paidModal.method === 'Cash'
+                  ? 'PAID ✓'
+                  : paidModal.method === 'Credit Tab'
+                  ? 'ON TAB'
+                  : paidModal.momoStatus === 'Confirmed'
+                  ? 'MOMO PAID ✓'
+                  : 'MOMO SENT'}
+              </span>
+              <h3 className="text-lg font-bold text-slate-900 mt-2">{formatGHS(paidModal.order.total)}</h3>
+              <p className="text-xs text-slate-500 font-mono">{paidModal.order.receipt_number}</p>
+            </div>
+
+            {paidModal.method === 'Cash' && paidModal.changeDue !== undefined && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs flex justify-between">
+                <span>Tendered: <strong>{formatGHS(paidModal.tendered || paidModal.order.total)}</strong></span>
+                <span>Change: <strong className="text-emerald-800">{formatGHS(paidModal.changeDue)}</strong></span>
+              </div>
+            )}
+
+            {paidModal.method === 'MoMo' && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-left space-y-1">
+                <p className="font-bold text-amber-900">{momoConfig.provider} Dual Confirmation</p>
+                <p className="text-amber-800">• Payee Alert: {momoConfig.payeeConfirmEnabled ? 'Enabled ✓' : 'Off'}</p>
+                <p className="text-amber-800">• Payer ({momoConfig.payerConfirmChannel}): {momoConfig.payerConfirmEnabled ? 'Enabled ✓' : 'Off'}</p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                onClick={() => window.print()}
+                className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button
+                onClick={() => shareReceiptWhatsApp(paidModal)}
+                className="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" /> WhatsApp
+              </button>
+            </div>
+
+            <button
+              onClick={() => setPaidModal(null)}
+              className="w-full py-2.5 rounded-xl bg-emerald-950 text-white text-xs font-bold"
+            >
+              Start Next Sale
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Send MoMo Prompt Modal */}
       {momoModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Send MoMo Payment Prompt</h3>
-                <p className="text-xs text-slate-500">{momoConfig.provider} · GHS (₵)</p>
+                <p className="text-xs text-slate-500">{momoConfig.provider} · Dual Confirmation Enabled</p>
               </div>
-              <button
-                onClick={() => setMomoModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-              >
+              <button onClick={() => setMomoModalOpen(false)} className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1851,84 +2151,36 @@ export function App() {
               }}
               className="space-y-3"
             >
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Payee Phone Number
-                </label>
-                <input
-                  type="tel"
-                  required
-                  placeholder="024XXXXXXX"
-                  value={momoPhone}
-                  onChange={(e) => setMomoPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                />
-              </div>
+              <input type="tel" required placeholder="Payer Phone (024XXXXXXX)" value={momoPhone} onChange={(e) => setMomoPhone(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Amount (₵)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={momoAmount}
-                    onChange={(e) => setMomoAmount(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Reference
-                  </label>
-                  <input
-                    type="text"
-                    value={momoRef}
-                    onChange={(e) => setMomoRef(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                  />
-                </div>
+                <input type="number" step="0.01" min="0.01" required placeholder="Amount (₵)" value={momoAmount} onChange={(e) => setMomoAmount(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+                <input type="text" placeholder="Ref" value={momoRef} onChange={(e) => setMomoRef(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
               </div>
-
-              <button
-                type="submit"
-                disabled={momoSending}
-                className="w-full py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-              >
-                <Send className="w-3.5 h-3.5" />
-                {momoSending ? 'Sending Prompt...' : 'Dispatch Payment Prompt'}
+              <button type="submit" disabled={momoSending} className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5">
+                <Send className="w-3.5 h-3.5" /> {momoSending ? 'Sending...' : 'Dispatch Prompt'}
               </button>
             </form>
 
             {momoLogs.length > 0 && (
-              <div className="pt-2 border-t border-slate-100 space-y-2 max-h-40 overflow-y-auto">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Recent Prompts
-                </p>
+              <div className="pt-2 border-t border-slate-100 space-y-2 max-h-48 overflow-y-auto">
                 {momoLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-slate-50 border border-slate-100"
-                  >
+                  <div key={log.id} className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
                     <div>
-                      <p className="font-semibold text-slate-800">
-                        {log.phone} · {formatGHS(log.amount)}
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        {log.provider} · {log.reference}
-                      </p>
+                      <p className="font-semibold text-slate-800">{log.phone} · {formatGHS(log.amount)}</p>
+                      <p className="text-[10px] text-slate-500">{log.reference} · {log.status}</p>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 ${
-                        log.status === 'Sent'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-red-50 text-red-700'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3 h-3" /> {log.status}
-                    </span>
+                    {log.status !== 'Confirmed' ? (
+                      <button
+                        onClick={() => handleConfirmMomoLog(log.id)}
+                        className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold"
+                      >
+                        Confirm ✓
+                      </button>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                        PAID ✓
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
