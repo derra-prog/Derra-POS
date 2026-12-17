@@ -21,6 +21,10 @@ import {
   Receipt,
   TrendingUp,
   Wallet,
+  Send,
+  CheckCircle2,
+  UserPlus,
+  KeyRound,
 } from 'lucide-react';
 import { Session } from '@supabase/supabase-js';
 import { DerraFullLogo } from './components/BrandLogo';
@@ -48,6 +52,7 @@ type ExtendedTab =
   | 'staff'
   | 'settings';
 
+type ExtendedPaymentMethod = PaymentMethod | 'MoMo';
 type ReportPeriod = 'all' | 'today' | '7d' | '30d';
 
 interface StaffProfile {
@@ -60,9 +65,15 @@ interface StaffProfile {
 interface ExpenseEntry {
   id: string;
   title: string;
-  category: 'Rent & Utilities' | 'Stock & Supplies' | 'Payroll' | 'Maintenance' | 'Marketing' | 'Other';
+  category:
+    | 'Rent & Utilities'
+    | 'Stock & Supplies'
+    | 'Payroll'
+    | 'Maintenance'
+    | 'Marketing'
+    | 'Other';
   amount: number;
-  payment_method: PaymentMethod;
+  payment_method: ExtendedPaymentMethod;
   date: string;
   reference?: string;
 }
@@ -75,8 +86,29 @@ interface AccountingConfig {
   autoPrintReceipt: boolean;
 }
 
+interface MomoPromptConfig {
+  enabled: boolean;
+  provider: 'MTN MoMo' | 'Telecel Cash' | 'AT Money';
+  payeeNumber: string;
+  merchantCode: string;
+  webhookUrl: string;
+  autoPromptOnMomo: boolean;
+}
+
+interface MomoPromptLog {
+  id: string;
+  phone: string;
+  amount: number;
+  reference: string;
+  provider: string;
+  status: 'Sent' | 'Confirmed' | 'Failed';
+  created_at: string;
+}
+
 const EXPENSES_STORAGE_KEY = 'derra_pos_expenses_v1';
 const ACCT_SETTINGS_KEY = 'derra_pos_accounting_cfg_v1';
+const MOMO_SETTINGS_KEY = 'derra_pos_momo_cfg_v1';
+const STAFF_ROSTER_KEY = 'derra_pos_staff_roster_v1';
 
 const DEFAULT_ACCT_CONFIG: AccountingConfig = {
   taxLabel: 'VAT / Levy',
@@ -84,6 +116,15 @@ const DEFAULT_ACCT_CONFIG: AccountingConfig = {
   lowStockThreshold: 5,
   receiptFooter: 'Thank you for shopping with us. Goods sold are subject to store policy.',
   autoPrintReceipt: false,
+};
+
+const DEFAULT_MOMO_CONFIG: MomoPromptConfig = {
+  enabled: true,
+  provider: 'MTN MoMo',
+  payeeNumber: '',
+  merchantCode: '',
+  webhookUrl: '',
+  autoPromptOnMomo: true,
 };
 
 function loadExpenses(): ExpenseEntry[] {
@@ -99,7 +140,7 @@ function loadExpenses(): ExpenseEntry[] {
       title: 'Monthly Shop Rent Allocation',
       category: 'Rent & Utilities',
       amount: 1200,
-      payment_method: 'Mobile Money',
+      payment_method: 'MoMo',
       date: new Date().toISOString().slice(0, 10),
       reference: 'EXP-1001',
     },
@@ -125,16 +166,51 @@ function loadAcctConfig(): AccountingConfig {
   return DEFAULT_ACCT_CONFIG;
 }
 
+function loadMomoConfig(): MomoPromptConfig {
+  try {
+    const raw = localStorage.getItem(MOMO_SETTINGS_KEY);
+    if (raw) return { ...DEFAULT_MOMO_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_MOMO_CONFIG;
+}
+
+function loadStaffRoster(): StaffProfile[] {
+  try {
+    const raw = localStorage.getItem(STAFF_ROSTER_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return [
+    {
+      id: 'staff-mgr-1',
+      full_name: 'Store Manager',
+      email: 'manager@derra.local',
+      role: 'manager',
+    },
+    {
+      id: 'staff-csh-1',
+      full_name: 'Front Desk Cashier',
+      email: 'cashier@derra.local',
+      role: 'cashier',
+    },
+  ];
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
   const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
+  const [staffRoster, setStaffRoster] = useState<StaffProfile[]>(loadStaffRoster);
 
   const [activeTab, setActiveTab] = useState<ExtendedTab>('register');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(loadStoreSettings);
   const [acctConfig, setAcctConfig] = useState<AccountingConfig>(loadAcctConfig);
+  const [momoConfig, setMomoConfig] = useState<MomoPromptConfig>(loadMomoConfig);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
 
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
@@ -150,10 +226,24 @@ export function App() {
   const [expTitle, setExpTitle] = useState<string>('');
   const [expCategory, setExpCategory] = useState<ExpenseEntry['category']>('Rent & Utilities');
   const [expAmount, setExpAmount] = useState<string>('');
-  const [expMethod, setExpMethod] = useState<PaymentMethod>('Cash');
+  const [expMethod, setExpMethod] = useState<ExtendedPaymentMethod>('MoMo');
   const [expDate, setExpDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [expRef, setExpRef] = useState<string>('');
   const [acctSavedBanner, setAcctSavedBanner] = useState<string>('');
+
+  // MoMo Payment Prompt Drawer / Tester state
+  const [momoModalOpen, setMomoModalOpen] = useState<boolean>(false);
+  const [momoPhone, setMomoPhone] = useState<string>('');
+  const [momoAmount, setMomoAmount] = useState<string>('');
+  const [momoRef, setMomoRef] = useState<string>('');
+  const [momoSending, setMomoSending] = useState<boolean>(false);
+  const [momoLogs, setMomoLogs] = useState<MomoPromptLog[]>([]);
+
+  // Staff Account Management form states
+  const [newStaffName, setNewStaffName] = useState<string>('');
+  const [newStaffEmail, setNewStaffEmail] = useState<string>('');
+  const [newStaffRole, setNewStaffRole] = useState<'cashier' | 'manager'>('cashier');
+  const [staffBanner, setStaffBanner] = useState<string>('');
 
   useEffect(() => {
     try {
@@ -170,6 +260,22 @@ export function App() {
       // ignore storage errors
     }
   }, [acctConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MOMO_SETTINGS_KEY, JSON.stringify(momoConfig));
+    } catch {
+      // ignore storage errors
+    }
+  }, [momoConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STAFF_ROSTER_KEY, JSON.stringify(staffRoster));
+    } catch {
+      // ignore storage errors
+    }
+  }, [staffRoster]);
 
   // Capture PWA install prompt on Android / Chrome / Edge
   useEffect(() => {
@@ -220,17 +326,23 @@ export function App() {
     const loadAll = async () => {
       setDataLoading(true);
       try {
-        const [{ data: profileData }, { data: prodData }, { data: custData }, { data: ordData }] =
-          await Promise.all([
-            supabase.from('staff_profiles').select('*').eq('id', session.user.id).single(),
-            supabase.from('products').select('*').order('sku'),
-            supabase.from('customers').select('*').order('points', { ascending: false }),
-            supabase
-              .from('orders')
-              .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
-              .order('created_at', { ascending: false })
-              .limit(50),
-          ]);
+        const [
+          { data: profileData },
+          { data: rosterData },
+          { data: prodData },
+          { data: custData },
+          { data: ordData },
+        ] = await Promise.all([
+          supabase.from('staff_profiles').select('*').eq('id', session.user.id).single(),
+          supabase.from('staff_profiles').select('*').order('full_name'),
+          supabase.from('products').select('*').order('sku'),
+          supabase.from('customers').select('*').order('points', { ascending: false }),
+          supabase
+            .from('orders')
+            .select('*, customers(full_name), order_items(product_name, unit_price, quantity, line_total)')
+            .order('created_at', { ascending: false })
+            .limit(50),
+        ]);
 
         if (profileData) {
           setStaffProfile(profileData as StaffProfile);
@@ -238,9 +350,16 @@ export function App() {
           setStaffProfile({
             id: session.user.id,
             email: session.user.email || '',
-            full_name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'Staff',
-            role: 'cashier',
+            full_name:
+              session.user.user_metadata?.full_name ||
+              session.user.email?.split('@')[0] ||
+              'Staff',
+            role: 'manager',
           });
+        }
+
+        if (rosterData && rosterData.length > 0) {
+          setStaffRoster(rosterData as StaffProfile[]);
         }
 
         if (prodData && prodData.length > 0) setProducts(prodData as Product[]);
@@ -275,6 +394,50 @@ export function App() {
     if (supabase) await supabase.auth.signOut();
   };
 
+  const triggerMomoPrompt = async (phone: string, amount: number, reference: string) => {
+    const cleanPhone = phone.replace(/\s+/g, '').trim();
+    if (!cleanPhone || amount <= 0) return;
+
+    setMomoSending(true);
+    let status: MomoPromptLog['status'] = 'Sent';
+
+    try {
+      if (momoConfig.webhookUrl.trim()) {
+        const res = await fetch(momoConfig.webhookUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: momoConfig.provider,
+            payee_phone: cleanPhone,
+            merchant_code: momoConfig.merchantCode || momoConfig.payeeNumber,
+            amount,
+            currency: 'GHS',
+            reference,
+          }),
+        });
+        status = res.ok ? 'Sent' : 'Failed';
+      } else {
+        // Local/edge simulation when webhook isn't configured yet
+        await new Promise((r) => setTimeout(r, 450));
+        status = 'Sent';
+      }
+    } catch {
+      status = 'Failed';
+    } finally {
+      const log: MomoPromptLog = {
+        id: crypto.randomUUID(),
+        phone: cleanPhone,
+        amount,
+        reference: reference || `MOMO-${Math.floor(1000 + Math.random() * 9000)}`,
+        provider: momoConfig.provider,
+        status,
+        created_at: new Date().toISOString(),
+      };
+      setMomoLogs((prev) => [log, ...prev.slice(0, 19)]);
+      setMomoSending(false);
+    }
+  };
+
   const handleAddToCart = (product: Product) => {
     if (storeSettings.blockOutOfStockSales && product.stock <= 0) return;
 
@@ -307,7 +470,7 @@ export function App() {
     );
   };
 
-  const handleCompleteSale = async (method: PaymentMethod) => {
+  const handleCompleteSale = async (method: PaymentMethod | ExtendedPaymentMethod) => {
     const subtotal = cart.reduce((s, i) => s + i.product.price * i.quantity, 0);
     const effectiveDiscount = Math.min(discount, subtotal);
     const taxRate = (storeSettings.taxRatePercent || 0) / 100;
@@ -337,6 +500,13 @@ export function App() {
         p_points_earned: pointsEarned,
         p_items: lineItems,
       });
+    }
+
+    if ((method === 'MoMo' || method === 'Mobile Money') && momoConfig.enabled && momoConfig.autoPromptOnMomo) {
+      const targetPhone = (customer as any)?.phone || momoConfig.payeeNumber;
+      if (targetPhone) {
+        await triggerMomoPrompt(targetPhone, total, receiptNumber);
+      }
     }
 
     setProducts((prev) =>
@@ -370,7 +540,7 @@ export function App() {
       discount: effectiveDiscount,
       tax,
       total,
-      payment_method: method,
+      payment_method: method as PaymentMethod,
       points_earned: pointsEarned,
       status: 'Completed',
       created_at: new Date().toISOString(),
@@ -468,6 +638,38 @@ export function App() {
     setExpenses((prev) => prev.filter((e) => e.id !== id));
   };
 
+  const handleAddStaffMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStaffName.trim() || !newStaffEmail.trim()) return;
+
+    const member: StaffProfile = {
+      id: crypto.randomUUID(),
+      full_name: newStaffName.trim(),
+      email: newStaffEmail.trim().toLowerCase(),
+      role: newStaffRole,
+    };
+
+    if (supabase) {
+      await supabase.from('staff_profiles').upsert(member);
+    }
+
+    setStaffRoster((prev) => [member, ...prev]);
+    setNewStaffName('');
+    setNewStaffEmail('');
+    setStaffBanner(`Added ${member.full_name} as ${member.role}`);
+    setTimeout(() => setStaffBanner(''), 3000);
+  };
+
+  const handleUpdateStaffRole = async (id: string, role: 'cashier' | 'manager') => {
+    if (supabase) {
+      await supabase.from('staff_profiles').update({ role }).eq('id', id);
+    }
+    setStaffRoster((prev) => prev.map((s) => (s.id === id ? { ...s, role } : s)));
+    if (staffProfile?.id === id) {
+      setStaffProfile({ ...staffProfile, role });
+    }
+  };
+
   const downloadCSV = (filename: string, headers: string[], rows: (string | number)[][]) => {
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -507,7 +709,6 @@ export function App() {
     downloadCSV(`derra-pos-expenses-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
-  // Filtered orders & accounting calculations
   const filteredOrders = useMemo(() => {
     if (reportPeriod === 'all') return orders;
     const now = Date.now();
@@ -591,6 +792,13 @@ export function App() {
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
   const cartTotal = cart.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
 
+  const activeUser: StaffProfile = staffProfile || {
+    id: session?.user?.id || 'demo-manager',
+    email: session?.user?.email || 'manager@derra.local',
+    full_name: session?.user?.user_metadata?.full_name || 'Derra Manager',
+    role: 'manager',
+  };
+
   const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
     { id: 'register', label: 'Checkout Register', icon: <LayoutGrid className="w-4 h-4" /> },
     { id: 'dashboard', label: 'Sales & Inventory', icon: <BarChart3 className="w-4 h-4" />, managerOnly: true },
@@ -604,6 +812,13 @@ export function App() {
   const selectTab = (tab: ExtendedTab) => {
     setActiveTab(tab);
     setSidebarOpen(false);
+  };
+
+  const openMomoPromptModal = () => {
+    setMomoPhone(momoConfig.payeeNumber || '');
+    setMomoAmount(cartTotal > 0 ? cartTotal.toFixed(2) : '');
+    setMomoRef(`MOMO-${Math.floor(1000 + Math.random() * 9000)}`);
+    setMomoModalOpen(true);
   };
 
   return (
@@ -676,6 +891,15 @@ export function App() {
             <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
               Quick Tools
             </p>
+            {momoConfig.enabled && (
+              <button
+                onClick={openMomoPromptModal}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 transition"
+              >
+                <Send className="w-4 h-4 text-emerald-300" />
+                <span>Send MoMo Prompt</span>
+              </button>
+            )}
             {isManager && (
               <>
                 <button
@@ -708,25 +932,23 @@ export function App() {
 
         {/* Bottom Profile & Status */}
         <div className="p-4 border-t border-emerald-900 space-y-2.5">
-          {staffProfile && (
-            <div className="flex items-center justify-between bg-emerald-900/60 px-3 py-2 rounded-xl">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-white truncate">{staffProfile.full_name}</p>
-                <p className="text-[10px] uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3" /> {staffProfile.role}
-                </p>
-              </div>
-              {isSupabaseConfigured && session && (
-                <button
-                  onClick={handleSignOut}
-                  title="Sign Out"
-                  className="p-2 rounded-lg text-emerald-200 hover:bg-red-500/20 hover:text-red-200 transition"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              )}
+          <div className="flex items-center justify-between bg-emerald-900/60 px-3 py-2 rounded-xl">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-white truncate">{activeUser.full_name}</p>
+              <p className="text-[10px] uppercase tracking-wider text-emerald-300 flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3" /> {activeUser.role}
+              </p>
             </div>
-          )}
+            {isSupabaseConfigured && session && (
+              <button
+                onClick={handleSignOut}
+                title="Sign Out"
+                className="p-2 rounded-lg text-emerald-200 hover:bg-red-500/20 hover:text-red-200 transition"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center justify-between text-[11px] px-1 text-emerald-200">
             <span className="flex items-center gap-1.5">
@@ -765,7 +987,7 @@ export function App() {
             </a>
           ) : (
             <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-              {staffProfile?.role || 'POS'}
+              {activeUser.role}
             </span>
           )}
         </header>
@@ -806,7 +1028,7 @@ export function App() {
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">Accounting Ledger</h1>
                   <p className="text-xs text-slate-500">
-                    Track gross sales, discounts, {acctConfig.taxLabel}, payment channels, and operating expenses
+                    Track gross sales, discounts, {acctConfig.taxLabel}, MoMo/payment channels, and operating expenses
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -954,9 +1176,10 @@ export function App() {
                     />
                     <select
                       value={expMethod}
-                      onChange={(e) => setExpMethod(e.target.value as PaymentMethod)}
+                      onChange={(e) => setExpMethod(e.target.value as ExtendedPaymentMethod)}
                       className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
+                      <option value="MoMo">MoMo</option>
                       <option value="Cash">Cash</option>
                       <option value="Mobile Money">Mobile Money</option>
                       <option value="Card">Card</option>
@@ -1068,7 +1291,13 @@ export function App() {
                           : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      {p === 'all' ? 'All Time' : p === 'today' ? 'Today' : p === '7d' ? 'Last 7 Days' : 'Last 30 Days'}
+                      {p === 'all'
+                        ? 'All Time'
+                        : p === 'today'
+                        ? 'Today'
+                        : p === '7d'
+                        ? 'Last 7 Days'
+                        : 'Last 30 Days'}
                     </button>
                   ))}
                   <button
@@ -1150,14 +1379,152 @@ export function App() {
           )}
 
           {activeTab === 'staff' && isManager && (
-            <ManagementPanel
-              mode="staff"
-              currentUserId={session?.user?.id}
-              storeSettings={storeSettings}
-              onUpdateSettings={setStoreSettings}
-              canInstallApp={!!installPrompt}
-              onTriggerInstall={handleInstallApp}
-            />
+            <div className="space-y-6">
+              <ManagementPanel
+                mode="staff"
+                currentUserId={session?.user?.id}
+                storeSettings={storeSettings}
+                onUpdateSettings={setStoreSettings}
+                canInstallApp={!!installPrompt}
+                onTriggerInstall={handleInstallApp}
+              />
+
+              {/* Active User Account Card */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-emerald-900 text-white flex items-center justify-center font-bold text-sm">
+                      {activeUser.full_name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">User Account Profile</h2>
+                      <p className="text-xs text-slate-500">{activeUser.email}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-3 py-1 rounded-full text-xs font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      {activeUser.role}
+                    </span>
+                    {isSupabaseConfigured && session && (
+                      <button
+                        onClick={handleSignOut}
+                        className="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <LogOut className="w-3.5 h-3.5" /> Sign Out
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-slate-500 flex items-center gap-1">
+                      <KeyRound className="w-3.5 h-3.5" /> Account ID
+                    </span>
+                    <p className="font-mono text-slate-800 mt-1 truncate">{activeUser.id}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-slate-500">Connection Mode</span>
+                    <p className="font-semibold text-slate-800 mt-1">
+                      {isSupabaseConfigured ? 'Supabase Authenticated' : 'Local Demo Workspace'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="text-slate-500">MoMo Payee Number</span>
+                    <p className="font-semibold text-slate-800 mt-1">
+                      {momoConfig.payeeNumber || 'Not configured'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Add & Manage Staff Accounts */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Staff Accounts &amp; Permissions</h2>
+                    <p className="text-xs text-slate-500">
+                      Add team members and switch between Cashier and Manager access
+                    </p>
+                  </div>
+                  {staffBanner && (
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
+                      {staffBanner}
+                    </span>
+                  )}
+                </div>
+
+                <form onSubmit={handleAddStaffMember} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    placeholder="Full name"
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    required
+                  />
+                  <input
+                    type="email"
+                    placeholder="staff@derra.com"
+                    value={newStaffEmail}
+                    onChange={(e) => setNewStaffEmail(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    required
+                  />
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as 'cashier' | 'manager')}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  >
+                    <option value="cashier">Cashier</option>
+                    <option value="manager">Manager</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> Add Staff
+                  </button>
+                </form>
+
+                <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                        <th className="py-2.5 px-4 font-semibold">Name</th>
+                        <th className="py-2.5 px-4 font-semibold">Email</th>
+                        <th className="py-2.5 px-4 font-semibold">Role</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {staffRoster.map((member) => (
+                        <tr key={member.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-semibold text-slate-900">
+                            {member.full_name}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">{member.email}</td>
+                          <td className="py-2.5 px-4">
+                            <select
+                              value={member.role}
+                              onChange={(e) =>
+                                handleUpdateStaffRole(
+                                  member.id,
+                                  e.target.value as 'cashier' | 'manager'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                            >
+                              <option value="cashier">Cashier</option>
+                              <option value="manager">Manager</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           )}
 
           {activeTab === 'settings' && isManager && (
@@ -1170,6 +1537,134 @@ export function App() {
                 canInstallApp={!!installPrompt}
                 onTriggerInstall={handleInstallApp}
               />
+
+              {/* MoMo Payment & Payee Prompt Settings */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      MoMo Payment &amp; Payee Prompt Settings
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Configure the payee/merchant number and webhook used to dispatch MoMo payment prompts
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openMomoPromptModal}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100 flex items-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Test Prompt
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      MoMo Provider
+                    </label>
+                    <select
+                      value={momoConfig.provider}
+                      onChange={(e) =>
+                        setMomoConfig({
+                          ...momoConfig,
+                          provider: e.target.value as MomoPromptConfig['provider'],
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      <option value="MTN MoMo">MTN MoMo</option>
+                      <option value="Telecel Cash">Telecel Cash</option>
+                      <option value="AT Money">AT Money</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Payee / Customer Prompt Number
+                    </label>
+                    <input
+                      type="tel"
+                      placeholder="e.g. 024XXXXXXX"
+                      value={momoConfig.payeeNumber}
+                      onChange={(e) =>
+                        setMomoConfig({ ...momoConfig, payeeNumber: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Merchant Code / Till ID
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 123456"
+                      value={momoConfig.merchantCode}
+                      onChange={(e) =>
+                        setMomoConfig({ ...momoConfig, merchantCode: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payment Prompt API / Edge Webhook URL
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://your-project.supabase.co/functions/v1/momo-prompt"
+                    value={momoConfig.webhookUrl}
+                    onChange={(e) =>
+                      setMomoConfig({ ...momoConfig, webhookUrl: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-5">
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={momoConfig.enabled}
+                        onChange={(e) =>
+                          setMomoConfig({ ...momoConfig, enabled: e.target.checked })
+                        }
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      Enable MoMo payment mode
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={momoConfig.autoPromptOnMomo}
+                        onChange={(e) =>
+                          setMomoConfig({ ...momoConfig, autoPromptOnMomo: e.target.checked })
+                        }
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      Auto-send payment prompt on MoMo checkout
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.setItem(MOMO_SETTINGS_KEY, JSON.stringify(momoConfig));
+                      setAcctSavedBanner('MoMo settings saved');
+                      setTimeout(() => setAcctSavedBanner(''), 2500);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold transition"
+                  >
+                    Save MoMo Settings
+                  </button>
+                </div>
+              </div>
 
               {/* Additional Accounting & Receipt Preferences */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
@@ -1329,6 +1824,118 @@ export function App() {
           </button>
         </nav>
       </div>
+
+      {/* Send MoMo Payment Prompt Modal */}
+      {momoModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Send MoMo Payment Prompt</h3>
+                <p className="text-xs text-slate-500">{momoConfig.provider} · GHS (₵)</p>
+              </div>
+              <button
+                onClick={() => setMomoModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = parseFloat(momoAmount);
+                if (!momoPhone.trim() || isNaN(amt) || amt <= 0) return;
+                await triggerMomoPrompt(momoPhone, amt, momoRef);
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Payee Phone Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  placeholder="024XXXXXXX"
+                  value={momoPhone}
+                  onChange={(e) => setMomoPhone(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Amount (₵)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={momoAmount}
+                    onChange={(e) => setMomoAmount(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Reference
+                  </label>
+                  <input
+                    type="text"
+                    value={momoRef}
+                    onChange={(e) => setMomoRef(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={momoSending}
+                className="w-full py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {momoSending ? 'Sending Prompt...' : 'Dispatch Payment Prompt'}
+              </button>
+            </form>
+
+            {momoLogs.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-2 max-h-40 overflow-y-auto">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Recent Prompts
+                </p>
+                {momoLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-slate-50 border border-slate-100"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-800">
+                        {log.phone} · {formatGHS(log.amount)}
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        {log.provider} · {log.reference}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 ${
+                        log.status === 'Sent'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-red-50 text-red-700'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" /> {log.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
