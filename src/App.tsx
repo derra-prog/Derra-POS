@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutGrid,
   BarChart3,
@@ -14,6 +14,13 @@ import {
   Download,
   Smartphone,
   ShoppingBag,
+  Calculator,
+  FileSpreadsheet,
+  Plus,
+  Trash2,
+  Receipt,
+  TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import { Session } from '@supabase/supabase-js';
 import { DerraFullLogo } from './components/BrandLogo';
@@ -32,13 +39,90 @@ import {
   loadStoreSettings,
 } from './config/storeConfig';
 
-type ExtendedTab = 'register' | 'dashboard' | 'loyalty' | 'staff' | 'settings';
+type ExtendedTab =
+  | 'register'
+  | 'dashboard'
+  | 'accounting'
+  | 'reports'
+  | 'loyalty'
+  | 'staff'
+  | 'settings';
+
+type ReportPeriod = 'all' | 'today' | '7d' | '30d';
 
 interface StaffProfile {
   id: string;
   email: string;
   full_name: string;
   role: 'cashier' | 'manager';
+}
+
+interface ExpenseEntry {
+  id: string;
+  title: string;
+  category: 'Rent & Utilities' | 'Stock & Supplies' | 'Payroll' | 'Maintenance' | 'Marketing' | 'Other';
+  amount: number;
+  payment_method: PaymentMethod;
+  date: string;
+  reference?: string;
+}
+
+interface AccountingConfig {
+  taxLabel: string;
+  fiscalStartMonth: string;
+  lowStockThreshold: number;
+  receiptFooter: string;
+  autoPrintReceipt: boolean;
+}
+
+const EXPENSES_STORAGE_KEY = 'derra_pos_expenses_v1';
+const ACCT_SETTINGS_KEY = 'derra_pos_accounting_cfg_v1';
+
+const DEFAULT_ACCT_CONFIG: AccountingConfig = {
+  taxLabel: 'VAT / Levy',
+  fiscalStartMonth: 'January',
+  lowStockThreshold: 5,
+  receiptFooter: 'Thank you for shopping with us. Goods sold are subject to store policy.',
+  autoPrintReceipt: false,
+};
+
+function loadExpenses(): ExpenseEntry[] {
+  try {
+    const raw = localStorage.getItem(EXPENSES_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return [
+    {
+      id: 'exp-1',
+      title: 'Monthly Shop Rent Allocation',
+      category: 'Rent & Utilities',
+      amount: 1200,
+      payment_method: 'Mobile Money',
+      date: new Date().toISOString().slice(0, 10),
+      reference: 'EXP-1001',
+    },
+    {
+      id: 'exp-2',
+      title: 'Electricity & Internet Utility',
+      category: 'Rent & Utilities',
+      amount: 280,
+      payment_method: 'Card',
+      date: new Date().toISOString().slice(0, 10),
+      reference: 'EXP-1002',
+    },
+  ];
+}
+
+function loadAcctConfig(): AccountingConfig {
+  try {
+    const raw = localStorage.getItem(ACCT_SETTINGS_KEY);
+    if (raw) return { ...DEFAULT_ACCT_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_ACCT_CONFIG;
 }
 
 export function App() {
@@ -50,14 +134,42 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ExtendedTab>('register');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(loadStoreSettings);
+  const [acctConfig, setAcctConfig] = useState<AccountingConfig>(loadAcctConfig);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
 
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
   const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
+  const [expenses, setExpenses] = useState<ExpenseEntry[]>(loadExpenses);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
+
+  // Accounting & Reporting local form/filter states
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('all');
+  const [expTitle, setExpTitle] = useState<string>('');
+  const [expCategory, setExpCategory] = useState<ExpenseEntry['category']>('Rent & Utilities');
+  const [expAmount, setExpAmount] = useState<string>('');
+  const [expMethod, setExpMethod] = useState<PaymentMethod>('Cash');
+  const [expDate, setExpDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [expRef, setExpRef] = useState<string>('');
+  const [acctSavedBanner, setAcctSavedBanner] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(expenses));
+    } catch {
+      // ignore storage errors
+    }
+  }, [expenses]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACCT_SETTINGS_KEY, JSON.stringify(acctConfig));
+    } catch {
+      // ignore storage errors
+    }
+  }, [acctConfig]);
 
   // Capture PWA install prompt on Android / Chrome / Edge
   useEffect(() => {
@@ -331,6 +443,42 @@ export function App() {
     setCustomers((prev) => [{ ...payload, id: crypto.randomUUID() }, ...prev]);
   };
 
+  const handleAddExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseFloat(expAmount);
+    if (!expTitle.trim() || isNaN(parsed) || parsed <= 0) return;
+
+    const entry: ExpenseEntry = {
+      id: crypto.randomUUID(),
+      title: expTitle.trim(),
+      category: expCategory,
+      amount: Number(parsed.toFixed(2)),
+      payment_method: expMethod,
+      date: expDate || new Date().toISOString().slice(0, 10),
+      reference: expRef.trim() || `EXP-${Math.floor(1000 + Math.random() * 9000)}`,
+    };
+
+    setExpenses((prev) => [entry, ...prev]);
+    setExpTitle('');
+    setExpAmount('');
+    setExpRef('');
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    setExpenses((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  const downloadCSV = (filename: string, headers: string[], rows: (string | number)[][]) => {
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleExportSalesCSV = () => {
     const headers = ['Receipt', 'Date', 'Customer', 'Subtotal (GHS)', 'Discount (GHS)', 'Tax (GHS)', 'Total (GHS)', 'Method'];
     const rows = orders.map((o) => [
@@ -343,15 +491,82 @@ export function App() {
       o.total.toFixed(2),
       o.payment_method,
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `derra-pos-sales-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCSV(`derra-pos-sales-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
+
+  const handleExportExpensesCSV = () => {
+    const headers = ['Reference', 'Date', 'Title', 'Category', 'Method', 'Amount (GHS)'];
+    const rows = expenses.map((ex) => [
+      ex.reference || '',
+      ex.date,
+      `"${ex.title}"`,
+      `"${ex.category}"`,
+      ex.payment_method,
+      ex.amount.toFixed(2),
+    ]);
+    downloadCSV(`derra-pos-expenses-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+  };
+
+  // Filtered orders & accounting calculations
+  const filteredOrders = useMemo(() => {
+    if (reportPeriod === 'all') return orders;
+    const now = Date.now();
+    const days = reportPeriod === 'today' ? 1 : reportPeriod === '7d' ? 7 : 30;
+    const cutoff = now - days * 24 * 60 * 60 * 1000;
+    return orders.filter((o) => new Date(o.created_at).getTime() >= cutoff);
+  }, [orders, reportPeriod]);
+
+  const accountingSummary = useMemo(() => {
+    const grossSales = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+    const totalDiscounts = orders.reduce((s, o) => s + Number(o.discount || 0), 0);
+    const totalTax = orders.reduce((s, o) => s + Number(o.tax || 0), 0);
+    const totalRevenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const netPosition = Number((totalRevenue - totalExpenses).toFixed(2));
+
+    const byPayment: Record<string, number> = {};
+    orders.forEach((o) => {
+      const m = o.payment_method || 'Cash';
+      byPayment[m] = (byPayment[m] || 0) + Number(o.total || 0);
+    });
+
+    const byCategory: Record<string, number> = {};
+    expenses.forEach((e) => {
+      byCategory[e.category] = (byCategory[e.category] || 0) + Number(e.amount || 0);
+    });
+
+    return {
+      grossSales,
+      totalDiscounts,
+      totalTax,
+      totalRevenue,
+      totalExpenses,
+      netPosition,
+      byPayment,
+      byCategory,
+    };
+  }, [orders, expenses]);
+
+  const reportMetrics = useMemo(() => {
+    const revenue = filteredOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const tax = filteredOrders.reduce((s, o) => s + Number(o.tax || 0), 0);
+    const discounts = filteredOrders.reduce((s, o) => s + Number(o.discount || 0), 0);
+    const count = filteredOrders.length;
+    const avgOrder = count > 0 ? revenue / count : 0;
+
+    const itemMap: Record<string, { name: string; qty: number; revenue: number }> = {};
+    filteredOrders.forEach((o) => {
+      (o.items || []).forEach((it) => {
+        const key = it.product_name || 'Item';
+        if (!itemMap[key]) itemMap[key] = { name: key, qty: 0, revenue: 0 };
+        itemMap[key].qty += Number(it.quantity || 0);
+        itemMap[key].revenue += Number(it.line_total || it.unit_price * it.quantity || 0);
+      });
+    });
+
+    const topItems = Object.values(itemMap).sort((a, b) => b.revenue - a.revenue);
+    return { revenue, tax, discounts, count, avgOrder, topItems };
+  }, [filteredOrders]);
 
   if (authLoading) {
     return (
@@ -379,9 +594,11 @@ export function App() {
   const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
     { id: 'register', label: 'Checkout Register', icon: <LayoutGrid className="w-4 h-4" /> },
     { id: 'dashboard', label: 'Sales & Inventory', icon: <BarChart3 className="w-4 h-4" />, managerOnly: true },
+    { id: 'accounting', label: 'Accounting Ledger', icon: <Calculator className="w-4 h-4" />, managerOnly: true },
+    { id: 'reports', label: 'Financial Reports', icon: <FileSpreadsheet className="w-4 h-4" />, managerOnly: true },
     { id: 'loyalty', label: 'Loyalty & Receipts', icon: <Users className="w-4 h-4" /> },
     { id: 'staff', label: 'Staff & Roles', icon: <UserCog className="w-4 h-4" />, managerOnly: true },
-    { id: 'settings', label: 'Store & Receipt Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
+    { id: 'settings', label: 'Store & Accounting Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
   ];
 
   const selectTab = (tab: ExtendedTab) => {
@@ -429,7 +646,9 @@ export function App() {
           <div className="bg-emerald-900/60 border border-emerald-800/80 rounded-xl p-3 text-xs">
             <p className="font-bold text-white truncate">{storeSettings.businessName}</p>
             <p className="text-emerald-200/80 text-[11px] truncate">{storeSettings.location}</p>
-            <p className="text-emerald-300 text-[11px] mt-0.5">Currency: GHS (₵)</p>
+            <p className="text-emerald-300 text-[11px] mt-0.5">
+              Currency: GHS (₵) · {acctConfig.taxLabel}: {storeSettings.taxRatePercent || 0}%
+            </p>
           </div>
 
           {/* Primary Navigation */}
@@ -458,13 +677,22 @@ export function App() {
               Quick Tools
             </p>
             {isManager && (
-              <button
-                onClick={handleExportSalesCSV}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
-              >
-                <Download className="w-4 h-4 text-emerald-300" />
-                <span>Download Sales CSV</span>
-              </button>
+              <>
+                <button
+                  onClick={handleExportSalesCSV}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
+                >
+                  <Download className="w-4 h-4 text-emerald-300" />
+                  <span>Download Sales CSV</span>
+                </button>
+                <button
+                  onClick={handleExportExpensesCSV}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100 hover:bg-emerald-900/70 transition"
+                >
+                  <Receipt className="w-4 h-4 text-emerald-300" />
+                  <span>Download Expenses CSV</span>
+                </button>
+              </>
             )}
             {installPrompt && (
               <button
@@ -559,6 +787,7 @@ export function App() {
               onCompleteSale={handleCompleteSale}
             />
           )}
+
           {activeTab === 'dashboard' && isManager && (
             <DashboardScreen
               products={products}
@@ -570,6 +799,347 @@ export function App() {
               onDeleteProduct={handleDeleteProduct}
             />
           )}
+
+          {activeTab === 'accounting' && isManager && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Accounting Ledger</h1>
+                  <p className="text-xs text-slate-500">
+                    Track gross sales, discounts, {acctConfig.taxLabel}, payment channels, and operating expenses
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleExportSalesCSV}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Sales CSV
+                  </button>
+                  <button
+                    onClick={handleExportExpensesCSV}
+                    className="px-3 py-2 rounded-xl bg-emerald-900 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Expenses CSV
+                  </button>
+                </div>
+              </div>
+
+              {/* Financial KPI Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                    <span>Total Collected Revenue</span>
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <p className="text-xl font-bold text-slate-900 mt-1.5">
+                    {formatGHS(accountingSummary.totalRevenue)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Gross: {formatGHS(accountingSummary.grossSales)} · Disc: -{formatGHS(accountingSummary.totalDiscounts)}
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                    <span>{acctConfig.taxLabel} Collected</span>
+                    <Receipt className="w-4 h-4 text-blue-600" />
+                  </div>
+                  <p className="text-xl font-bold text-slate-900 mt-1.5">
+                    {formatGHS(accountingSummary.totalTax)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Effective Rate: {storeSettings.taxRatePercent || 0}%
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                    <span>Operating Expenses</span>
+                    <Wallet className="w-4 h-4 text-amber-600" />
+                  </div>
+                  <p className="text-xl font-bold text-slate-900 mt-1.5">
+                    {formatGHS(accountingSummary.totalExpenses)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {expenses.length} recorded expense entries
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                    <span>Net Cash Position</span>
+                    <Calculator className="w-4 h-4 text-emerald-700" />
+                  </div>
+                  <p
+                    className={`text-xl font-bold mt-1.5 ${
+                      accountingSummary.netPosition >= 0 ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {formatGHS(accountingSummary.netPosition)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Revenue minus recorded expenses
+                  </p>
+                </div>
+              </div>
+
+              {/* Channel Breakdown + Record Expense */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">Receipts by Payment Method</h2>
+                  <div className="space-y-2.5">
+                    {Object.keys(accountingSummary.byPayment).length === 0 ? (
+                      <p className="text-xs text-slate-400">No sales recorded yet.</p>
+                    ) : (
+                      Object.entries(accountingSummary.byPayment).map(([method, amt]) => (
+                        <div
+                          key={method}
+                          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs"
+                        >
+                          <span className="font-semibold text-slate-700">{method}</span>
+                          <span className="font-bold text-emerald-800">{formatGHS(amt)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <h3 className="text-xs font-bold text-slate-700">Expenses by Category</h3>
+                    {Object.entries(accountingSummary.byCategory).map(([cat, amt]) => (
+                      <div key={cat} className="flex items-center justify-between text-xs py-1">
+                        <span className="text-slate-600">{cat}</span>
+                        <span className="font-semibold text-slate-900">{formatGHS(amt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Record Expense Entry</h2>
+                    <p className="text-xs text-slate-500">Log shop bills, stock purchases, or staff costs</p>
+                  </div>
+
+                  <form onSubmit={handleAddExpense} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Expense description"
+                      value={expTitle}
+                      onChange={(e) => setExpTitle(e.target.value)}
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      required
+                    />
+                    <select
+                      value={expCategory}
+                      onChange={(e) => setExpCategory(e.target.value as ExpenseEntry['category'])}
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="Rent & Utilities">Rent &amp; Utilities</option>
+                      <option value="Stock & Supplies">Stock &amp; Supplies</option>
+                      <option value="Payroll">Payroll</option>
+                      <option value="Maintenance">Maintenance</option>
+                      <option value="Marketing">Marketing</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      placeholder="Amount (₵)"
+                      value={expAmount}
+                      onChange={(e) => setExpAmount(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      required
+                    />
+                    <select
+                      value={expMethod}
+                      onChange={(e) => setExpMethod(e.target.value as PaymentMethod)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Card">Card</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add
+                    </button>
+                  </form>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Expense Date
+                      </label>
+                      <input
+                        type="date"
+                        value={expDate}
+                        onChange={(e) => setExpDate(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Voucher / Reference (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. VCH-204"
+                        value={expRef}
+                        onChange={(e) => setExpRef(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Expense Table */}
+                  <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                          <th className="py-2.5 px-3 font-semibold">Ref</th>
+                          <th className="py-2.5 px-3 font-semibold">Date</th>
+                          <th className="py-2.5 px-3 font-semibold">Description</th>
+                          <th className="py-2.5 px-3 font-semibold">Category</th>
+                          <th className="py-2.5 px-3 font-semibold">Method</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Amount</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {expenses.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-slate-400">
+                              No expenses recorded yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          expenses.map((ex) => (
+                            <tr key={ex.id} className="hover:bg-slate-50/70">
+                              <td className="py-2.5 px-3 font-mono text-slate-500">{ex.reference}</td>
+                              <td className="py-2.5 px-3 text-slate-600">{ex.date}</td>
+                              <td className="py-2.5 px-3 font-medium text-slate-900">{ex.title}</td>
+                              <td className="py-2.5 px-3 text-slate-600">{ex.category}</td>
+                              <td className="py-2.5 px-3 text-slate-600">{ex.payment_method}</td>
+                              <td className="py-2.5 px-3 font-bold text-right text-slate-900">
+                                {formatGHS(ex.amount)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <button
+                                  onClick={() => handleDeleteExpense(ex.id)}
+                                  title="Delete expense"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'reports' && isManager && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Financial &amp; Tax Reports</h1>
+                  <p className="text-xs text-slate-500">
+                    Period performance, {acctConfig.taxLabel} breakdown, and product sales velocity
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(['all', 'today', '7d', '30d'] as ReportPeriod[]).map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setReportPeriod(p)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        reportPeriod === p
+                          ? 'bg-emerald-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {p === 'all' ? 'All Time' : p === 'today' ? 'Today' : p === '7d' ? 'Last 7 Days' : 'Last 30 Days'}
+                    </button>
+                  ))}
+                  <button
+                    onClick={handleExportSalesCSV}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export Report CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Period Revenue</p>
+                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.revenue)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">{reportMetrics.count} completed orders</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Average Basket Size</p>
+                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.avgOrder)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Per receipt transaction</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">{acctConfig.taxLabel} Summary</p>
+                  <p className="text-xl font-bold text-slate-900 mt-1">{formatGHS(reportMetrics.tax)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">At {storeSettings.taxRatePercent || 0}% rate</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs text-slate-500 font-medium">Discounts Granted</p>
+                  <p className="text-xl font-bold text-amber-700 mt-1">{formatGHS(reportMetrics.discounts)}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Promotional &amp; cart discounts</p>
+                </div>
+              </div>
+
+              {/* Top Performing Products Table */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <h2 className="text-sm font-bold text-slate-900">Product Sales Performance</h2>
+                <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                        <th className="py-2.5 px-4 font-semibold">Item / Product</th>
+                        <th className="py-2.5 px-4 font-semibold text-right">Units Sold</th>
+                        <th className="py-2.5 px-4 font-semibold text-right">Revenue Generated</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {reportMetrics.topItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="py-6 text-center text-slate-400">
+                            No item sales found for this period.
+                          </td>
+                        </tr>
+                      ) : (
+                        reportMetrics.topItems.map((it) => (
+                          <tr key={it.name} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-4 font-medium text-slate-900">{it.name}</td>
+                            <td className="py-2.5 px-4 text-right text-slate-700">{it.qty}</td>
+                            <td className="py-2.5 px-4 text-right font-bold text-emerald-800">
+                              {formatGHS(it.revenue)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'loyalty' && (
             <LoyaltyScreen
               customers={customers}
@@ -578,6 +1148,7 @@ export function App() {
               onAddCustomer={handleAddCustomer}
             />
           )}
+
           {activeTab === 'staff' && isManager && (
             <ManagementPanel
               mode="staff"
@@ -588,15 +1159,137 @@ export function App() {
               onTriggerInstall={handleInstallApp}
             />
           )}
+
           {activeTab === 'settings' && isManager && (
-            <ManagementPanel
-              mode="settings"
-              currentUserId={session?.user?.id}
-              storeSettings={storeSettings}
-              onUpdateSettings={setStoreSettings}
-              canInstallApp={!!installPrompt}
-              onTriggerInstall={handleInstallApp}
-            />
+            <div className="space-y-6">
+              <ManagementPanel
+                mode="settings"
+                currentUserId={session?.user?.id}
+                storeSettings={storeSettings}
+                onUpdateSettings={setStoreSettings}
+                canInstallApp={!!installPrompt}
+                onTriggerInstall={handleInstallApp}
+              />
+
+              {/* Additional Accounting & Receipt Preferences */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Accounting &amp; Receipt Preferences
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Configure tax labels, fiscal calendar start, stock alerts, and receipt notes
+                    </p>
+                  </div>
+                  {acctSavedBanner && (
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
+                      {acctSavedBanner}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Tax / Levy Label
+                    </label>
+                    <input
+                      type="text"
+                      value={acctConfig.taxLabel}
+                      onChange={(e) => setAcctConfig({ ...acctConfig, taxLabel: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Fiscal Year Start Month
+                    </label>
+                    <select
+                      value={acctConfig.fiscalStartMonth}
+                      onChange={(e) =>
+                        setAcctConfig({ ...acctConfig, fiscalStartMonth: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      {[
+                        'January',
+                        'February',
+                        'March',
+                        'April',
+                        'May',
+                        'June',
+                        'July',
+                        'August',
+                        'September',
+                        'October',
+                        'November',
+                        'December',
+                      ].map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Low Stock Alert Threshold
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={acctConfig.lowStockThreshold}
+                      onChange={(e) =>
+                        setAcctConfig({
+                          ...acctConfig,
+                          lowStockThreshold: Math.max(0, Number(e.target.value || 0)),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Receipt Footer Message
+                  </label>
+                  <input
+                    type="text"
+                    value={acctConfig.receiptFooter}
+                    onChange={(e) => setAcctConfig({ ...acctConfig, receiptFooter: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acctConfig.autoPrintReceipt}
+                      onChange={(e) =>
+                        setAcctConfig({ ...acctConfig, autoPrintReceipt: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Prompt receipt summary after completing sale
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.setItem(ACCT_SETTINGS_KEY, JSON.stringify(acctConfig));
+                      setAcctSavedBanner('Saved');
+                      setTimeout(() => setAcctSavedBanner(''), 2500);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold transition"
+                  >
+                    Save Accounting Preferences
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </main>
 
