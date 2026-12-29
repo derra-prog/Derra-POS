@@ -160,9 +160,9 @@ export const CheckoutScreen: React.FC<Props> = ({
         <p className="text-[15px] font-extrabold text-emerald-700 mt-1">{formatGHS(product.price)}</p>
       </button>
     );
-  })}
-</div>
 
+</div>
+</div>
       {/* Right: Current Order & Payment */}
       <div
         id="mobile-cart-section"
