@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CreditCard,
+  Smartphone,
   Banknote,
   QrCode,
   Search,
@@ -89,13 +89,13 @@ export const CheckoutScreen: React.FC<Props> = ({
       <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 flex flex-col">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" strokeWidth={2.2} />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search item name or SKU..."
-              className="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+              className="w-full pl-11 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
             />
           </div>
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
@@ -103,7 +103,7 @@ export const CheckoutScreen: React.FC<Props> = ({
               <button
                 key={cat}
                 onClick={() => setActiveCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition ${
                   activeCategory === cat
                     ? 'bg-emerald-900 text-white shadow-sm'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
@@ -117,7 +117,7 @@ export const CheckoutScreen: React.FC<Props> = ({
 
         {toast && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" strokeWidth={2.2} />
             {toast}
           </div>
         )}
@@ -189,7 +189,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                 onClick={onClearCart}
                 className="text-xs font-medium text-rose-600 hover:text-rose-700 flex items-center gap-1"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Clear
+                <Trash2 className="w-4 h-4" strokeWidth={2.2} /> Clear
               </button>
             )}
           </div>
@@ -197,7 +197,7 @@ export const CheckoutScreen: React.FC<Props> = ({
           {/* Customer Selector */}
           <div className="mt-3">
             <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1 mb-1">
-              <UserCheck className="w-3.5 h-3.5" /> Loyalty Customer
+              <UserCheck className="w-4 h-4" strokeWidth={2.2} /> Loyalty Customer
             </label>
             <select
               value={selectedCustomerId}
@@ -230,7 +230,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                       <img
                         src={product.image_url}
                         alt={product.name}
-                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200"
+                        className="w-11 h-11 rounded-lg object-cover shrink-0 border border-slate-200"
                       />
                     ) : (
                       <span className="text-2xl shrink-0">{product.icon}</span>
@@ -245,17 +245,17 @@ export const CheckoutScreen: React.FC<Props> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => onUpdateQty(product.id, -1)}
-                      className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100"
+                      className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-4 h-4" strokeWidth={2.4} />
                     </button>
                     <span className="w-6 text-center text-xs font-bold">{quantity}</span>
                     <button
                       onClick={() => onUpdateQty(product.id, 1)}
                       disabled={quantity >= product.stock}
-                      className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
+                      className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-4 h-4" strokeWidth={2.4} />
                     </button>
                   </div>
                 </div>
@@ -272,7 +272,7 @@ export const CheckoutScreen: React.FC<Props> = ({
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="flex items-center gap-1">
-              <Tag className="w-3.5 h-3.5 text-emerald-700" /> Discount (₵)
+              <Tag className="w-4 h-4 text-emerald-700" strokeWidth={2.2} /> Discount (₵)
             </span>
             <input
               type="number"
@@ -312,7 +312,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                 <button
                   key={id}
                   onClick={() => setPaymentMethod(id)}
-                  className={`py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition ${
+                  className={`py-2.5 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1.5 transition ${
                     paymentMethod === id
                       ? 'border-emerald-800 bg-emerald-50 text-emerald-900'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
