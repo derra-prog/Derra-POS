@@ -47,7 +47,7 @@ export const CheckoutScreen: React.FC<Props> = ({
 }) => {
   const [activeCategory, setActiveCategory] = useState<Category>('All');
   const [search, setSearch] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Card');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('MoMo');
   const [processing, setProcessing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -138,7 +138,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                 }`}
               >
                 <div>
-                  <div className="w-full h-16 sm:h-20 rounded-lg bg-[#f6f8f7] flex items-center justify-center overflow-hidden mb-2.5">
+                  <div className="w-full h-20 sm:h-24 rounded-lg bg-[#f6f8f7] flex items-center justify-center overflow-hidden mb-2.5">
                     {product.image_url ? (
                       <img
                         src={product.image_url}
@@ -146,7 +146,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <span className="text-2xl sm:text-3xl group-hover:scale-105 transition-transform">
+                      <span className="text-4xl sm:text-5xl group-hover:scale-105 transition-transform">
                         {product.icon}
                       </span>
                     )}
@@ -233,7 +233,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                         className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200"
                       />
                     ) : (
-                      <span className="text-xl shrink-0">{product.icon}</span>
+                      <span className="text-2xl shrink-0">{product.icon}</span>
                     )}
                     <div className="truncate">
                       <p className="text-xs font-bold text-slate-800 truncate">{product.name}</p>
@@ -304,7 +304,7 @@ export const CheckoutScreen: React.FC<Props> = ({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'Card', icon: CreditCard },
+                  { id: 'MoMo', icon: Smartphone },
                   { id: 'Cash', icon: Banknote },
                   { id: 'QR', icon: QrCode },
                 ] as const
@@ -318,7 +318,7 @@ export const CheckoutScreen: React.FC<Props> = ({
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-6 h-6" strokeWidth={2.2} />
                   {id}
                 </button>
               ))}
