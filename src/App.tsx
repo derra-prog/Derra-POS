@@ -1273,66 +1273,6 @@ const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; manager
                 </div>
               </div>
 
-              {/* Express Payment Bar: MoMo (replaces Card) & Cash with PAID ✓ */}
-              <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">Express Checkout — MoMo &amp; Cash</h2>
-                    <p className="text-[11px] text-slate-500">
-                      Cart Total: <strong className="text-emerald-800">{formatGHS(cartGrandTotal)}</strong> ({cartCount} items)
-                      · Card replaced by <strong>{momoConfig.provider}</strong>
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="tel"
-                      placeholder="Payer MoMo No. (optional)"
-                      value={checkoutPayerPhone}
-                      onChange={(e) => setCheckoutPayerPhone(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-44"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="Cash tendered (₵)"
-                      value={cashTendered}
-                      onChange={(e) => setCashTendered(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-36"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={cart.length === 0 || momoSending}
-                    onClick={() => handleCompleteSale('MoMo')}
-                    className="py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
-                  >
-                    <Smartphone className="w-4 h-4" />
-                    Pay with MoMo ({momoConfig.provider})
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cart.length === 0}
-                    onClick={() => handleCompleteSale('Cash')}
-                    className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
-                  >
-                    <Banknote className="w-4 h-4" />
-                    Pay with Cash (PAID ✓)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cart.length === 0}
-                    onClick={() => handleCompleteSale('Credit Tab')}
-                    className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
-                  >
-                    <Wallet className="w-4 h-4" />
-                    Put on Credit Tab
-                  </button>
-                </div>
-              </div>
-
               <CheckoutScreen
                 products={products}
                 customers={customers}
