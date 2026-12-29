@@ -122,59 +122,46 @@ export const CheckoutScreen: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-3.5 overflow-y-auto pr-1">
-          {filteredProducts.map((product) => {
-            const outOfStock = product.stock <= 0;
-            const lowStock = product.stock > 0 && product.stock <= product.low_stock_threshold;
-            return (
-              <button
-                key={product.id}
-                disabled={outOfStock}
-                onClick={() => onAddToCart(product)}
-                className={`group text-left p-3 sm:p-3.5 rounded-xl border transition flex flex-col justify-between ${
-                  outOfStock
-                    ? 'bg-slate-50 border-slate-200 opacity-55 cursor-not-allowed'
-                    : 'bg-white border-slate-200/90 hover:border-emerald-700 hover:shadow-md active:scale-[0.99]'
-                }`}
-              >
-                <div>
-                  <div className="w-full h-20 sm:h-24 rounded-lg bg-[#f6f8f7] flex items-center justify-center overflow-hidden mb-2.5">
-                    {product.image_url ? (
-                      <img
-                        src={product.image_url}
-                        alt={product.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      />
-                    ) : (
-                      <span className="text-4xl sm:text-5xl group-hover:scale-105 transition-transform">
-                        {product.icon}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs font-bold text-slate-800 line-clamp-1">{product.name}</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">{product.sku}</p>
-                </div>
-                <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100 gap-1">
-                  <span className="text-xs sm:text-sm font-extrabold text-emerald-900">
-                    {formatGHS(product.price)}
-                  </span>
-                  <span
-                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                      outOfStock
-                        ? 'bg-rose-100 text-rose-700'
-                        : lowStock
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {outOfStock ? 'Out' : `${product.stock} left`}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+<div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 overflow-y-auto pr-1">
+  {filteredProducts.map((product) => {
+    const outOfStock = product.stock <= 0;
+    const lowStock = product.stock > 0 && product.stock <= product.low_stock_threshold;
+    return (
+      <button
+        key={product.id}
+        disabled={outOfStock}
+        onClick={() => onAddToCart(product)}
+        className={`relative text-left p-3 rounded-2xl border bg-white transition flex flex-col ${
+          outOfStock
+            ? 'border-slate-200 opacity-55 cursor-not-allowed'
+            : 'border-slate-200 hover:border-emerald-600 hover:shadow-md active:scale-[0.99]'
+        }`}
+      >
+        <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+          {product.category}
+        </span>
+        <span className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+          <Plus className="w-4 h-4" strokeWidth={2.6} />
+        </span>
+
+        <div className="w-full h-32 sm:h-36 rounded-xl bg-white flex items-center justify-center overflow-hidden mt-6 mb-2">
+          {product.image_url ? (
+            <img src={product.image_url} alt={product.name} className="max-w-full max-h-full object-contain" />
+          ) : (
+            <span className="text-6xl">{product.icon}</span>
+          )}
         </div>
-      </div>
+
+        <p className="text-[13px] font-bold text-slate-900 leading-tight">{product.name}</p>
+        <p className="text-[11px] text-slate-500 mt-0.5">
+          {outOfStock ? 'Out of stock' : lowStock ? `Low stock • ${product.stock} left` : `${product.stock} in stock`}
+        </p>
+        <p className="text-[11px] text-slate-400 tracking-wide">{product.sku}</p>
+        <p className="text-[15px] font-extrabold text-emerald-700 mt-1">{formatGHS(product.price)}</p>
+      </button>
+    );
+  })}
+</div>
 
       {/* Right: Current Order & Payment */}
       <div
