@@ -13,6 +13,19 @@ import {
 } from 'lucide-react';
 import { CartItem, Category, Customer, PaymentMethod, Product } from '../types/pos';
 import { DEFAULT_STORE_SETTINGS, StoreSettings, formatGHS } from '../config/storeConfig';
+import {
+  Smartphone,
+  Banknote,
+  QrCode,
+  Search,
+  Plus,
+  Minus,
+  Trash2,
+  UserCheck,
+  Tag,
+  CheckCircle2,
+  Coffee, CupSoda, Croissant, ShoppingBag, Pill, Package,
+} from 'lucide-react';
 
 interface Props {
   products: Product[];
@@ -30,6 +43,13 @@ interface Props {
 }
 
 const CATEGORIES: Category[] = ['All', 'Coffee', 'Pastry', 'Cold Drinks', 'Merch'];
+const CATEGORY_ICON: Record<string, any> = {
+  Coffee: Coffee,
+  'Cold Drinks': CupSoda,
+  Pastry: Croissant,
+  Merch: ShoppingBag,
+  Medicine: Pill,
+};
 
 export const CheckoutScreen: React.FC<Props> = ({
   products,
@@ -148,7 +168,7 @@ export const CheckoutScreen: React.FC<Props> = ({
           {product.image_url ? (
             <img src={product.image_url} alt={product.name} className="max-w-full max-h-full object-contain" />
           ) : (
-            <span className="text-6xl">{product.icon}</span>
+            {(() => { const I = CATEGORY_ICON[product.category] || Package; return (   <span className="w-20 h-20 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center">     <I className="w-11 h-11" strokeWidth={1.8} />   </span> ); })()}
           )}
         </div>
 
