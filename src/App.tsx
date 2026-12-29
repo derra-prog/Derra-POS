@@ -1071,18 +1071,18 @@ export function App() {
     role: 'manager',
   };
 
-  const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
-    { id: 'register', label: 'Checkout Register', icon: <LayoutGrid className="w-4 h-4" /> },
-    { id: 'shift', label: 'Shift & Cash Drawer', icon: <Clock className="w-4 h-4" /> },
-    { id: 'dashboard', label: 'Sales & Inventory', icon: <BarChart3 className="w-4 h-4" />, managerOnly: true },
-    { id: 'suppliers', label: 'Suppliers & Restocks', icon: <PackagePlus className="w-4 h-4" />, managerOnly: true },
-    { id: 'debtors', label: 'Credit Tabs & Debtors', icon: <Wallet className="w-4 h-4" /> },
-    { id: 'accounting', label: 'Accounting Ledger', icon: <Calculator className="w-4 h-4" />, managerOnly: true },
-    { id: 'reports', label: 'Financial Reports', icon: <FileSpreadsheet className="w-4 h-4" />, managerOnly: true },
-    { id: 'loyalty', label: 'Loyalty & Receipts', icon: <Users className="w-4 h-4" /> },
-    { id: 'staff', label: 'Staff & User Account', icon: <UserCog className="w-4 h-4" />, managerOnly: true },
-    { id: 'settings', label: 'Store, MoMo & Tax Setup', icon: <Settings className="w-4 h-4" />, managerOnly: true },
-  ];
+const navItems: { id: ExtendedTab; label: string; icon: React.ReactNode; managerOnly?: boolean }[] = [
+  { id: 'register', label: 'Sell', icon: <ShoppingBag className="w-6 h-6" strokeWidth={2.2} /> },
+  { id: 'shift', label: 'Shift', icon: <Clock className="w-6 h-6" strokeWidth={2.2} /> },
+  { id: 'dashboard', label: 'Sales', icon: <BarChart3 className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+  { id: 'suppliers', label: 'Restock', icon: <PackagePlus className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+  { id: 'debtors', label: 'Debtors', icon: <Wallet className="w-6 h-6" strokeWidth={2.2} /> },
+  { id: 'accounting', label: 'Ledger', icon: <Calculator className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+  { id: 'reports', label: 'Reports', icon: <FileSpreadsheet className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+  { id: 'loyalty', label: 'Customers', icon: <Users className="w-6 h-6" strokeWidth={2.2} /> },
+  { id: 'staff', label: 'Staff', icon: <UserCog className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+  { id: 'settings', label: 'Settings', icon: <Settings className="w-6 h-6" strokeWidth={2.2} />, managerOnly: true },
+];
 
   const selectTab = (tab: ExtendedTab) => {
     setActiveTab(tab);
@@ -1134,24 +1134,24 @@ export function App() {
             </div>
           </div>
 
-          <nav className="space-y-1">
-            {navItems
-              .filter((item) => !item.managerOnly || isManager)
-              .map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => selectTab(item.id)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
-                    activeTab === item.id
-                      ? 'bg-emerald-500 text-emerald-950 shadow-sm'
-                      : 'text-emerald-100 hover:bg-emerald-900/70'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-          </nav>
+         <nav className="space-y-2">
+  {navItems
+    .filter((item) => !item.managerOnly || isManager)
+    .map((item) => (
+      <button
+        key={item.id}
+        onClick={() => selectTab(item.id)}
+        className={`w-full h-[76px] flex flex-col items-center justify-center gap-1.5 rounded-2xl border text-[11px] font-semibold transition ${
+          activeTab === item.id
+            ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 border-emerald-300/60 text-white shadow-lg shadow-emerald-500/40'
+            : 'bg-white/10 border-white/15 text-emerald-50 hover:bg-white/20'
+        }`}
+      >
+        {item.icon}
+        <span>{item.label}</span>
+      </button>
+    ))}
+</nav>
 
           <div className="pt-3 border-t border-emerald-900 space-y-1.5">
             <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-emerald-400">Quick Tools</p>
