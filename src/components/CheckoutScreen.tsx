@@ -160,6 +160,7 @@ export const CheckoutScreen: React.FC<Props> = ({
         <p className="text-[15px] font-extrabold text-emerald-700 mt-1">{formatGHS(product.price)}</p>
       </button>
     );
+  })}
 
 </div>
 </div>
